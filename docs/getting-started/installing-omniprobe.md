@@ -43,12 +43,12 @@ Omniprobe install on `PATH`; the plugins and the Python API are found from there
 
 ## Get the source
 
-IntelliKit is tested with Omniprobe commit `dbb53ed`:
+IntelliKit is tested with Omniprobe commit `fb26461`:
 
 ```bash
 git clone --recurse-submodules https://github.com/AMDResearch/omniprobe.git
 cd omniprobe
-git checkout dbb53ed && git submodule update --init --recursive
+git checkout fb26461 && git submodule update --init --recursive
 python3 -m pip install -r omniprobe/requirements.txt
 ```
 

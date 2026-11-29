@@ -26,10 +26,19 @@ When not to use: questions about duration, throughput or occupancy; kernels you 
 exists. A typical sequence is metrix first (is memory efficiency poor?), then Omniprobe (which line?).
 Reading the source can suggest a culprit; Omniprobe measures it — report measured numbers.
 
+## Prerequisites
+
+- AMD GPU with ROCm 7.x (`hipcc`), Linux, and Python 3.10 or later. Validated on gfx90a (MI210) and gfx950.
+- The Omniprobe tool itself, installed separately from IntelliKit, with `<prefix>/omniprobe/bin` on
+  `PATH` (also in the MCP server's `env`): see `docs/getting-started/installing-omniprobe.md` in the
+  IntelliKit repository. This package drives an existing install; it does not bundle or build one.
+- Install: `pip install "git+https://github.com/AMDResearch/intellikit.git#subdirectory=omniprobe"`
+- `omniprobe-ik check` reports whether Omniprobe, its plugins and its Python API are usable.
+
 ## Workflow
 
 1. **Build instrumented.** Omniprobe sees only kernels compiled with its plugin. Get the flags:
-   `omniprobe-ik flags memory` (or MCP `get_instrumentation_flags`, or Python
+   `omniprobe-ik flags memory` (or `omniprobe-mcp:get_instrumentation_flags`, or Python
    `instrumentation_flags("memory")`). They are `-fpass-plugin=<omniprobe>/lib/plugins/
    libAMDGCNSubmitAddressMessages-rocm.so --offload-arch=<arch>`. **Add `-g`**: without it memory
    analysis cannot match accesses to source lines and drops them (`unattributed_accesses`, warned).
@@ -48,7 +57,7 @@ Reading the source can suggest a culprit; Omniprobe measures it — report measu
      `<name> [clone .intern] [clone .<hash>]`. Multi-file RDC builds link and every kernel is
      matched with Omniprobe 3003058 or later (older versions fail with `duplicate symbol: __hip_cuid_...`).
 2. **Run the analysis.** `omniprobe-ik memory [options] ./app [app args]` (or
-   `omniprobe-ik memory [options] -- ./app --app-option`; MCP `analyze_memory`, Python
+   `omniprobe-ik memory [options] -- ./app --app-option`; `omniprobe-mcp:analyze_memory`, Python
    `Omniprobe().analyze_memory("./app arg")`). The command is split on whitespace (no shell
    quoting); wrap command lines with quoted arguments in a script. Limit cost with `--kernel '<regex>'` and `--dispatches 1`.
    The regex is searched anywhere in the **demangled** name (`'advance'`, `'gstride<16>'`). A
@@ -122,7 +131,7 @@ instruction) to get the per-wave-execution value the summary prints.
 
 ## Other analyzers, and writing your own
 
-`omniprobe-ik run <analyzer> ./app` (MCP `run_analyzer`, Python `run_analyzer`) runs any Omniprobe
+`omniprobe-ik run <analyzer> ./app` (`omniprobe-mcp:run_analyzer`, Python `run_analyzer`) runs any Omniprobe
 analyzer: `Heatmap` (accesses per 1 MiB page), `AddressLogger` (every wave's addresses; Python
 `log_addresses`), `BasicBlockLogger` (every wave's block entries; `log_basic_blocks`) — memory build
 for the first two, basic-block build for the last.
@@ -166,8 +175,8 @@ extern "C" __attribute__((visibility("default"))) void getMessageHandlers(const 
 - Every wave also loads its kernel arguments (`constant` space) — filter on `space` as needed.
 
 **Python handlers — the quicker path.** A Python module runs through Omniprobe's `PythonHandler`:
-`omniprobe-ik run ./my_handler.py ./app` (Python `run_analyzer("my_handler.py", "./app")`, MCP
-`run_analyzer` with the `.py` path), on a **memory** build with `-g`. It defines at least one of
+`omniprobe-ik run ./my_handler.py ./app` (Python `run_analyzer("my_handler.py", "./app")`, `omniprobe-mcp:run_analyzer`
+with the `.py` path), on a **memory** build with `-g`. It defines at least one of
 these (Omniprobe b9492cd and later for `handleAddressWave`), and its prints are on stdout:
 
 | Function | Called | `msg` keys |
@@ -202,10 +211,10 @@ def handleReport(msg):                  # end of each dispatch
 
 | Analysis | Build flags | CLI | MCP tool | Python |
 |---|---|---|---|---|
-| Memory (coalescing + LDS bank conflicts) | `omniprobe-ik flags memory` (AddressMessages plugin) | `omniprobe-ik memory` | `analyze_memory` | `analyze_memory`, `summarize_memory` |
-| Basic blocks (execution counts) | `omniprobe-ik flags basic-blocks` (BBStart plugin) — a **separate build** | `omniprobe-ik basic-blocks` | `analyze_basic_blocks` | `analyze_basic_blocks` |
+| Memory (coalescing + LDS bank conflicts) | `omniprobe-ik flags memory` (AddressMessages plugin) | `omniprobe-ik memory` | `omniprobe-mcp:analyze_memory` | `analyze_memory`, `summarize_memory` |
+| Basic blocks (execution counts) | `omniprobe-ik flags basic-blocks` (BBStart plugin) — a **separate build** | `omniprobe-ik basic-blocks` | `omniprobe-mcp:analyze_basic_blocks` | `analyze_basic_blocks` |
 
-`list_analyzers` (MCP) reports these and the blind spots.
+`omniprobe-mcp:list_analyzers` reports these and the blind spots.
 
 **Basic-block analysis = exact per-block execution counts with correct source lines; not timing.**
 Each block reports `wave_visits` (how many times a wave entered it) and `active_lanes` (lanes
