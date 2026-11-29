@@ -146,8 +146,10 @@ are never instrumented and are not listed.
 - **Kernels excluded by the kernel filter** run uninstrumented. A filter that matches none of the
   dispatched kernels raises `KernelFilterMatchedNothingError`, listing the kernels that ran.
 - **Architectures without a cache-line size in Omniprobe's table** (gfx906/908: 64 bytes;
-  gfx90a/940/941/942: 128 bytes). On any other architecture, global cache-line analysis is
-  skipped and only LDS analysis remains.
+  gfx90a/940/941/942/950: 128 bytes). On any other architecture, global cache-line analysis is
+  skipped and only LDS analysis remains. The LDS bank model is measured on gfx90a (CDNA1–3 model)
+  and gfx950 (CDNA4 model); gfx908 and gfx942 use the gfx90a model unmeasured, with the access
+  class taken from the IR access size, and so does any other architecture (Omniprobe fb26461).
 
 ## Compiling for Omniprobe
 

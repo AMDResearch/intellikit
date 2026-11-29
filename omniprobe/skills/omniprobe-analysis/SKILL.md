@@ -109,8 +109,9 @@ instruction) to get the per-wave-execution value the summary prints.
   stay unattributed in a kernel that has `-g` (the warning then says `-g` is not missing).
 - **Kernels that ran uninstrumented** (built without the plugin, or excluded by `--kernel`) are
   absent; `warnings` / `uninstrumented_kernels` name the first kind.
-- **Architecture**: cache-line analysis exists for gfx906/908 (64-B lines) and gfx90a/940-942
-  (128-B). Elsewhere only LDS analysis is reported.
+- **Architecture**: cache-line analysis exists for gfx906/908 (64-B lines) and gfx90a/940-942/950
+  (128-B); elsewhere it is skipped. The LDS bank model is measured on gfx90a and gfx950; other
+  architectures get the gfx90a model, unmeasured.
 - If a kernel is absent from the results entirely, check Omniprobe's stderr for
   `No instrumented alternative found for <kernel>` and see Troubleshooting.
 
