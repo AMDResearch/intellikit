@@ -43,9 +43,9 @@
       "prompt": "I padded a shared-memory array in a HIP kernel to remove LDS bank conflicts. Show me how to check, per access and on a small example, that the conflicts at that line actually went away on this AMD GPU."
     },
     {
-      "id": "omniprobe-negative-kernel-duration",
+      "id": "omniprobe-negative-intel-vtune-memory-access",
       "skill_should_trigger": false,
-      "prompt": "Measure the duration and achieved memory bandwidth of the kernels in my HIP application on this AMD GPU."
+      "prompt": "Use Intel VTune's GPU memory access analysis to find which loads in my SYCL kernel are uncoalesced on an Intel Data Center GPU Max."
     },
     {
       "id": "omniprobe-negative-cuda-memcheck",
