@@ -200,3 +200,41 @@ class TestRunMessages:
         assert captured.err.count("ran WITHOUT instrumentation") == 1
         assert "__amd_rocclr_copyBuffer" not in captured.err
         assert captured.out == "report\n\n"
+
+
+class TestTextOutputMessages:
+    """memory and basic-blocks show Omniprobe's own warnings in their warnings block,
+    without repeating the uninstrumented one; JSON output is unchanged."""
+
+    def _text(self, monkeypatch, capsys, command, result):
+        import omniprobe_ik
+        import omniprobe_ik.cli.main as cli
+
+        class Fake:
+            def analyze_memory(self, **kwargs):
+                return result
+
+            def analyze_basic_blocks(self, **kwargs):
+                return result
+
+        monkeypatch.setattr(omniprobe_ik, "Omniprobe", Fake)
+        monkeypatch.setattr(cli.sys, "argv", ["omniprobe-ik", command, "./app"])
+        assert cli.main() == 0
+        return capsys.readouterr().out
+
+    def test_memory_and_basic_blocks_show_omniprobe_messages(self, monkeypatch, capsys):
+        for command, make in (("memory", _memory_result), ("basic-blocks", _bb_result)):
+            result = make()
+            result.omniprobe_messages = [TestRunMessages.DROPPED, TestRunMessages.SUMMARY]
+            out = self._text(monkeypatch, capsys, command, result)
+            assert out.count(TestRunMessages.DROPPED) == 1, command
+            assert out.count("ran WITHOUT instrumentation") == 1, command
+            assert "__amd_rocclr_copyBuffer" not in out, command
+            assert out.index(TestRunMessages.DROPPED) < out.index("Kernel: k"), command
+
+    def test_message_alone_keeps_the_none_line(self, monkeypatch, capsys):
+        from omniprobe_ik.api import MemoryAnalysisResult
+
+        result = MemoryAnalysisResult(omniprobe_messages=[TestRunMessages.DROPPED])
+        out = self._text(monkeypatch, capsys, "memory", result)
+        assert TestRunMessages.DROPPED in out and "  none: no excess cache lines" in out
