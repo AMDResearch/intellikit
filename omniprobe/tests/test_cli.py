@@ -77,6 +77,21 @@ class TestCLIParser:
         assert args.kernel == "k"
         assert _command(args) == "./app --size 1024"
 
+    def test_application_double_dash_is_kept(self):
+        """argparse consumes the wrapper's separator (before or right after the target);
+        a later -- belongs to the application."""
+        from omniprobe_ik.cli.main import _command
+
+        parser = create_parser()
+        cases = {
+            ("memory", "./app", "input.dat", "--", "-x"): "./app input.dat -- -x",
+            ("memory", "-k", "k", "./app", "--", "--size", "1"): "./app --size 1",
+            ("memory", "--", "./app", "--", "-x"): "./app -- -x",
+            ("run", "Heatmap", "--", "./app", "a", "--", "b"): "./app a -- b",
+        }
+        for argv, command in cases.items():
+            assert _command(parser.parse_args(list(argv))) == command, argv
+
     def test_quoted_command_still_works(self):
         from omniprobe_ik.cli.main import _command
 

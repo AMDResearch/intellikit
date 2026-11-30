@@ -203,9 +203,11 @@ def _command(args) -> str:
     """The application command line: target plus its arguments.
 
     Omniprobe splits the command on whitespace, so a single argument that
-    itself contains spaces cannot be passed through.
+    itself contains spaces cannot be passed through. argparse has already
+    consumed the wrapper's ``--`` (before or right after the target); a later
+    ``--`` belongs to the application and is kept.
     """
-    app_args = [a for a in args.app_args if a != "--"] if args.app_args else []
+    app_args = list(args.app_args or [])
     for arg in app_args:
         if any(ch.isspace() for ch in arg):
             raise ValueError(
