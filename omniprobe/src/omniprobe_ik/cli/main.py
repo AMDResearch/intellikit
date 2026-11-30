@@ -194,7 +194,10 @@ def bb_command(args) -> int:
         _write_json(basic_blocks_report(result), args.output)
         return 0
     warning = uninstrumented_warning(result.uninstrumented_kernels)
-    output = (f"WARNING: {warning}\n\n" if warning else "") + _format_bb_result(result)
+    notes = ([f"WARNING: {warning}"] if warning else []) + _forwarded_messages(
+        result.omniprobe_messages
+    )
+    output = "".join(f"{n}\n" for n in notes) + ("\n" if notes else "") + _format_bb_result(result)
     _write_output(output, None)
     return 0
 
@@ -220,6 +223,13 @@ def _command(args) -> str:
 _UNINSTRUMENTED_SUMMARY = "ran uninstrumented because no instrumented clone was found"
 
 
+def _forwarded_messages(messages) -> list[str]:
+    """Omniprobe's own warnings (e.g. dropped handler reports) to show, except its
+    uninstrumented-kernel summary: uninstrumented_warning says that, without the HIP
+    runtime's helper kernels."""
+    return [m for m in messages or [] if _UNINSTRUMENTED_SUMMARY not in m]
+
+
 def run_command(args) -> int:
     """Run any analyzer or handler and print its output."""
     from omniprobe_ik import run_analyzer, uninstrumented_warning
@@ -234,11 +244,8 @@ def run_command(args) -> int:
     warning = uninstrumented_warning(run.uninstrumented_kernels)
     if warning:
         print(f"WARNING: {warning}", file=sys.stderr)
-    # Omniprobe's own warnings (e.g. dropped handler reports), except its uninstrumented-kernel
-    # summary: the warning above says that, without the HIP runtime's helper kernels.
-    for message in run.omniprobe_messages:
-        if _UNINSTRUMENTED_SUMMARY not in message:
-            print(message, file=sys.stderr)
+    for message in _forwarded_messages(run.omniprobe_messages):
+        print(message, file=sys.stderr)
     _write_output(run.output or run.stdout, args.output)
     return 0
 
@@ -266,7 +273,8 @@ def _format_memory_summary(result) -> str:
     from omniprobe_ik import summarize_memory
 
     summary = summarize_memory(result)
-    lines = [f"WARNING: {w}" for w in summary["warnings"]] + ["Top sites (worst first)"]
+    lines = [f"WARNING: {w}" for w in summary["warnings"]]
+    lines += _forwarded_messages(summary["omniprobe_messages"]) + ["Top sites (worst first)"]
     for site in summary["global_sites"]:
         lines.append(
             f"  {site['source_file']}:{site['line']}:{site['column']}  {site['access_type']}  "
@@ -279,7 +287,7 @@ def _format_memory_summary(result) -> str:
             f"{site['conflicts_per_execution']} bank-conflict cycles per wave execution "
             f"({site['bank_conflicts']} total, {site['kernel']})"
         )
-    if len(lines) == 1:
+    if not (summary["warnings"] or summary["global_sites"] or summary["lds_sites"]):
         lines.append("  none: no excess cache lines and no LDS bank conflicts")
     lines.append("")
     return "\n".join(lines) + "\n"
