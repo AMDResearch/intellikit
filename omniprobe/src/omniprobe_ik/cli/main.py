@@ -216,6 +216,10 @@ def _command(args) -> str:
     return " ".join([args.target, *app_args])
 
 
+# Omniprobe's exit summary of uninstrumented kernels (interceptor.cc, fb26461).
+_UNINSTRUMENTED_SUMMARY = "ran uninstrumented because no instrumented clone was found"
+
+
 def run_command(args) -> int:
     """Run any analyzer or handler and print its output."""
     from omniprobe_ik import run_analyzer, uninstrumented_warning
@@ -230,6 +234,11 @@ def run_command(args) -> int:
     warning = uninstrumented_warning(run.uninstrumented_kernels)
     if warning:
         print(f"WARNING: {warning}", file=sys.stderr)
+    # Omniprobe's own warnings (e.g. dropped handler reports), except its uninstrumented-kernel
+    # summary: the warning above says that, without the HIP runtime's helper kernels.
+    for message in run.omniprobe_messages:
+        if _UNINSTRUMENTED_SUMMARY not in message:
+            print(message, file=sys.stderr)
     _write_output(run.output or run.stdout, args.output)
     return 0
 

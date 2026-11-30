@@ -163,3 +163,40 @@ class TestOutputFile:
         monkeypatch.setattr(cli.sys, "argv", ["omniprobe-ik", "memory", "./app"])
         assert cli.main() == 0
         assert "Top sites (worst first)" in capsys.readouterr().out
+
+
+class TestRunMessages:
+    """run forwards Omniprobe's own warnings, without repeating the uninstrumented one."""
+
+    DROPPED = (
+        "omniprobe: WARNING: PythonHandler: dispatches were still being processed 60 s after "
+        "the Python host began to exit; their reports are dropped"
+    )
+    SUMMARY = (
+        "omniprobe: WARNING: 2 kernel(s) ran uninstrumented because no instrumented clone was "
+        "found; they are missing from the analysis:\n  other (1 dispatch)\n"
+        "  __amd_rocclr_copyBuffer (1 dispatch)"
+    )
+
+    def test_omniprobe_messages_reach_stderr(self, monkeypatch, capsys):
+        import omniprobe_ik
+        import omniprobe_ik.cli.main as cli
+        from omniprobe_ik.raw import AnalyzerRun
+
+        run = AnalyzerRun(
+            "handler.py",
+            "./app",
+            0,
+            "report\n",
+            "",
+            uninstrumented_kernels=["other"],
+            omniprobe_messages=[self.DROPPED, self.SUMMARY],
+        )
+        monkeypatch.setattr(omniprobe_ik, "run_analyzer", lambda *a, **kw: run)
+        monkeypatch.setattr(cli.sys, "argv", ["omniprobe-ik", "run", "handler.py", "./app"])
+        assert cli.main() == 0
+        captured = capsys.readouterr()
+        assert captured.err.count(self.DROPPED) == 1
+        assert captured.err.count("ran WITHOUT instrumentation") == 1
+        assert "__amd_rocclr_copyBuffer" not in captured.err
+        assert captured.out == "report\n\n"
