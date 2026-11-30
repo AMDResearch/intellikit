@@ -8,8 +8,8 @@ import argparse
 
 from fastmcp import FastMCP
 
-from omniprobe_ik import ANALYSIS_PLUGINS, Omniprobe, instrumentation_flags, summarize_memory
-from omniprobe_ik.api import KNOWN_BLIND_SPOTS, uninstrumented_warning
+from omniprobe_ik import ANALYSIS_PLUGINS, Omniprobe, instrumentation_flags
+from omniprobe_ik.api import KNOWN_BLIND_SPOTS, basic_blocks_report, memory_report
 
 mcp = FastMCP(
     "IntelliKit Omniprobe",
@@ -73,35 +73,7 @@ def analyze_memory(
         dispatches=dispatches,
     )
 
-    return {
-        "summary": summarize_memory(result),
-        "uninstrumented_kernels": result.uninstrumented_kernels,
-        "kernels": [
-            {
-                "kernel_name": k.kernel_name,
-                "dispatch_id": k.dispatch_id,
-                "kernel_dispatch": k.kernel_dispatch,
-                "unanalyzed_flat_accesses": k.unanalyzed_flat_accesses,
-                "unattributed_accesses": k.unattributed_accesses,
-                "accesses": [
-                    {
-                        "source_file": a.source_file,
-                        "line": a.line,
-                        "column": a.column,
-                        "excess_cache_lines": a.excess_cache_lines,
-                        "cache_lines_needed": a.cache_lines_needed,
-                        "cache_lines_used": a.cache_lines_used,
-                        "bank_conflicts": a.bank_conflicts,
-                        "memory_space": a.memory_space,
-                        "access_type": a.access_type,
-                        "execution_count": a.execution_count,
-                    }
-                    for a in k.accesses
-                ],
-            }
-            for k in result.kernels
-        ],
-    }
+    return memory_report(result)
 
 
 @mcp.tool()
@@ -141,31 +113,7 @@ def analyze_basic_blocks(
         dispatches=dispatches,
     )
 
-    warning = uninstrumented_warning(result.uninstrumented_kernels)
-    return {
-        "warnings": [warning] if warning else [],
-        "omniprobe_messages": result.omniprobe_messages,
-        "uninstrumented_kernels": result.uninstrumented_kernels,
-        "kernels": [
-            {
-                "kernel_name": k.kernel_name,
-                "dispatch_id": k.dispatch_id,
-                "kernel_dispatch": k.kernel_dispatch,
-                "basic_blocks": [
-                    {
-                        "bb_id": b.bb_id,
-                        "source_file": b.source_file,
-                        "line": b.line,
-                        "column": b.column,
-                        "wave_visits": b.wave_visits,
-                        "active_lanes": b.active_lanes,
-                    }
-                    for b in k.basic_blocks
-                ],
-            }
-            for k in result.kernels
-        ],
-    }
+    return basic_blocks_report(result)
 
 
 @mcp.tool()

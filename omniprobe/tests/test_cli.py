@@ -82,3 +82,69 @@ class TestCLIParser:
 
         args = create_parser().parse_args(["basic-blocks", "./app input.dat"])
         assert _command(args) == "./app input.dat"
+
+
+def _memory_result():
+    from omniprobe_ik.api import KernelMemoryResult, MemoryAccess, MemoryAnalysisResult
+
+    access = MemoryAccess("k.hip", 12, 5, 30, 0, "global", "read", 10, 10, 40)
+    return MemoryAnalysisResult(
+        kernels=[KernelMemoryResult("k", 1, [access], kernel_dispatch=1)],
+        uninstrumented_kernels=["other"],
+        omniprobe_messages=["omniprobe: WARNING: something"],
+    )
+
+
+def _bb_result():
+    from omniprobe_ik.api import BasicBlock, BasicBlockResult, KernelBBResult
+
+    return BasicBlockResult(
+        kernels=[KernelBBResult("k", 1, [BasicBlock(0, "k.hip", 3, 1, 8, 512)], kernel_dispatch=1)],
+        uninstrumented_kernels=["other"],
+        omniprobe_messages=["omniprobe: WARNING: something"],
+    )
+
+
+class _FakeOmniprobe:
+    def analyze_memory(self, **kwargs):
+        return _memory_result()
+
+    def analyze_basic_blocks(self, **kwargs):
+        return _bb_result()
+
+
+class TestOutputFile:
+    """--output writes JSON: the structure the MCP tool of the same name returns."""
+
+    def _run(self, monkeypatch, tmp_path, command):
+        import json
+
+        import omniprobe_ik
+        import omniprobe_ik.cli.main as cli
+        import omniprobe_ik.mcp.server as server
+
+        monkeypatch.setattr(omniprobe_ik, "Omniprobe", _FakeOmniprobe)
+        monkeypatch.setattr(server, "Omniprobe", _FakeOmniprobe)
+        out = tmp_path / "results.json"
+        monkeypatch.setattr(cli.sys, "argv", ["omniprobe-ik", command, "-o", str(out), "./app"])
+        assert cli.main() == 0
+        return json.loads(out.read_text()), server
+
+    def test_memory_output_is_the_mcp_json(self, monkeypatch, tmp_path):
+        written, server = self._run(monkeypatch, tmp_path, "memory")
+        assert written == server.analyze_memory("./app")
+        assert written["summary"]["global_sites"][0]["line"] == 12
+
+    def test_basic_blocks_output_is_the_mcp_json(self, monkeypatch, tmp_path):
+        written, server = self._run(monkeypatch, tmp_path, "basic-blocks")
+        assert written == server.analyze_basic_blocks("./app")
+        assert written["warnings"] and written["kernels"][0]["basic_blocks"][0]["wave_visits"] == 8
+
+    def test_terminal_output_stays_text(self, monkeypatch, capsys):
+        import omniprobe_ik
+        import omniprobe_ik.cli.main as cli
+
+        monkeypatch.setattr(omniprobe_ik, "Omniprobe", _FakeOmniprobe)
+        monkeypatch.setattr(cli.sys, "argv", ["omniprobe-ik", "memory", "./app"])
+        assert cli.main() == 0
+        assert "Top sites (worst first)" in capsys.readouterr().out

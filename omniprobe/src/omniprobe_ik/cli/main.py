@@ -150,7 +150,10 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--output",
         "-o",
-        help="Output file path (.json). If not specified, prints to stdout.",
+        help=(
+            "Write the results to this file instead of stdout. memory, basic-blocks: JSON, the "
+            "structure the MCP tool of the same name returns; run: what it would print."
+        ),
     )
 
 
@@ -165,8 +168,12 @@ def memory_command(args) -> int:
         dispatches=args.dispatches,
     )
 
-    output = _format_memory_summary(result) + _format_memory_result(result)
-    _write_output(output, args.output)
+    if args.output:
+        from omniprobe_ik.api import memory_report
+
+        _write_json(memory_report(result), args.output)
+        return 0
+    _write_output(_format_memory_summary(result) + _format_memory_result(result), None)
     return 0
 
 
@@ -181,11 +188,14 @@ def bb_command(args) -> int:
         dispatches=args.dispatches,
     )
 
-    from omniprobe_ik.api import uninstrumented_warning
+    from omniprobe_ik.api import basic_blocks_report, uninstrumented_warning
 
+    if args.output:
+        _write_json(basic_blocks_report(result), args.output)
+        return 0
     warning = uninstrumented_warning(result.uninstrumented_kernels)
     output = (f"WARNING: {warning}\n\n" if warning else "") + _format_bb_result(result)
-    _write_output(output, args.output)
+    _write_output(output, None)
     return 0
 
 
@@ -366,6 +376,13 @@ def _write_output(content: str, output_path: str | None) -> None:
         print(f"Results written to {output_path}", file=sys.stderr)
     else:
         print(content)
+
+
+def _write_json(data: dict, output_path: str) -> None:
+    """Write an analysis as JSON (the MCP tool's structure) to a file."""
+    import json
+
+    _write_output(json.dumps(data, indent=2) + "\n", output_path)
 
 
 def main() -> int:

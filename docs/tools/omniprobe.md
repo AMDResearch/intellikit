@@ -339,7 +339,7 @@ omniprobe-ik memory -- ./my_gpu_app --size 1024
 omniprobe-ik memory --dispatches 1 ./my_gpu_app
 omniprobe-ik memory --dispatches 2,5 ./my_gpu_app
 
-# Write results to a file
+# Write the results as JSON (the structure the MCP tool analyze_memory returns)
 omniprobe-ik memory --output results.json ./my_gpu_app
 ```
 
