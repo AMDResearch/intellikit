@@ -150,7 +150,10 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--output",
         "-o",
-        help="Output file path (.json). If not specified, prints to stdout.",
+        help=(
+            "Write the results to this file instead of stdout. memory, basic-blocks: JSON, the "
+            "structure the MCP tool of the same name returns; run: what it would print."
+        ),
     )
 
 
@@ -165,8 +168,12 @@ def memory_command(args) -> int:
         dispatches=args.dispatches,
     )
 
-    output = _format_memory_summary(result) + _format_memory_result(result)
-    _write_output(output, args.output)
+    if args.output:
+        from omniprobe_ik.api import memory_report
+
+        _write_json(memory_report(result), args.output)
+        return 0
+    _write_output(_format_memory_summary(result) + _format_memory_result(result), None)
     return 0
 
 
@@ -181,11 +188,14 @@ def bb_command(args) -> int:
         dispatches=args.dispatches,
     )
 
-    from omniprobe_ik.api import uninstrumented_warning
+    from omniprobe_ik.api import basic_blocks_report, uninstrumented_warning
 
+    if args.output:
+        _write_json(basic_blocks_report(result), args.output)
+        return 0
     warning = uninstrumented_warning(result.uninstrumented_kernels)
     output = (f"WARNING: {warning}\n\n" if warning else "") + _format_bb_result(result)
-    _write_output(output, args.output)
+    _write_output(output, None)
     return 0
 
 
@@ -193,15 +203,21 @@ def _command(args) -> str:
     """The application command line: target plus its arguments.
 
     Omniprobe splits the command on whitespace, so a single argument that
-    itself contains spaces cannot be passed through.
+    itself contains spaces cannot be passed through. argparse has already
+    consumed the wrapper's ``--`` (before or right after the target); a later
+    ``--`` belongs to the application and is kept.
     """
-    app_args = [a for a in args.app_args if a != "--"] if args.app_args else []
+    app_args = list(args.app_args or [])
     for arg in app_args:
         if any(ch.isspace() for ch in arg):
             raise ValueError(
                 f"application argument {arg!r} contains whitespace, which Omniprobe cannot pass through"
             )
     return " ".join([args.target, *app_args])
+
+
+# Omniprobe's exit summary of uninstrumented kernels (interceptor.cc, fb26461).
+_UNINSTRUMENTED_SUMMARY = "ran uninstrumented because no instrumented clone was found"
 
 
 def run_command(args) -> int:
@@ -218,6 +234,11 @@ def run_command(args) -> int:
     warning = uninstrumented_warning(run.uninstrumented_kernels)
     if warning:
         print(f"WARNING: {warning}", file=sys.stderr)
+    # Omniprobe's own warnings (e.g. dropped handler reports), except its uninstrumented-kernel
+    # summary: the warning above says that, without the HIP runtime's helper kernels.
+    for message in run.omniprobe_messages:
+        if _UNINSTRUMENTED_SUMMARY not in message:
+            print(message, file=sys.stderr)
     _write_output(run.output or run.stdout, args.output)
     return 0
 
@@ -366,6 +387,13 @@ def _write_output(content: str, output_path: str | None) -> None:
         print(f"Results written to {output_path}", file=sys.stderr)
     else:
         print(content)
+
+
+def _write_json(data: dict, output_path: str) -> None:
+    """Write an analysis as JSON (the MCP tool's structure) to a file."""
+    import json
+
+    _write_output(json.dumps(data, indent=2) + "\n", output_path)
 
 
 def main() -> int:
