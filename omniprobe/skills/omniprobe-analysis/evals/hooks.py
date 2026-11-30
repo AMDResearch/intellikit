@@ -33,6 +33,8 @@ PROBE = "import omniprobe_ik"
 OMNIPROBE_REPO = "https://github.com/AMDResearch/omniprobe.git"
 # The commit docs/getting-started/installing-omniprobe.md names.
 OMNIPROBE_COMMIT = "fb26461"
+# What Omniprobe's launcher imports (its requirements.txt), for an omniprobe reused from PATH.
+LAUNCHER_REQUIREMENTS = ["pyfiglet"]
 
 # Building Omniprobe compiles LLVM pass plugins and device bitcode for one
 # architecture; 30 minutes leaves room for a slow runner or mirror.
@@ -120,8 +122,8 @@ def setup_session(cache_dir: str) -> dict[str, str]:
         msg = "python3 is not on PATH; the runner needs Python 3.10 or later."
         raise RuntimeError(msg)
 
-    # Omniprobe's launcher runs under the agent's python3, so a source build's
-    # Python requirements go into the venv below.
+    # Omniprobe's launcher runs under the agent's python3, so its Python
+    # requirements go into the venv below, whether built here or reused.
     requirements = None
     if shutil.which("omniprobe") is None:
         bin_dir = _build_omniprobe(cache_dir)
@@ -150,6 +152,12 @@ def setup_session(cache_dir: str) -> dict[str, str]:
     if requirements is not None:
         subprocess.run(
             [pip, "install", "--quiet", "-r", str(requirements)],
+            check=True,
+            timeout=INSTALL_TIMEOUT_S,
+        )
+    else:
+        subprocess.run(
+            [pip, "install", "--quiet", *LAUNCHER_REQUIREMENTS],
             check=True,
             timeout=INSTALL_TIMEOUT_S,
         )
