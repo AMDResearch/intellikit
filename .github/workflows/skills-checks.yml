@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 #
-# Grade the agent skills under <tool>/skills/ with skillscope, the same harness
+# Grade the agent skills under <tool>/skills/ with skillgauge, the same harness
 # the amd/skills catalog uses on its vendored copies, so breakage shows up in
 # the pull request that causes it instead of in the catalog's nightly run.
 #
@@ -127,7 +127,7 @@ jobs:
 
   # What each skill does once it has fired: every case with expectations runs
   # to completion on a GPU and is graded on what the agent actually did. One
-  # job per skill, as skillscope's own workflows do, so a skill that cannot be
+  # job per skill, as skillgauge's own workflows do, so a skill that cannot be
   # set up does not hide the others' results.
   behavioral:
     name: Behavioral Tests (${{ matrix.skill }})
