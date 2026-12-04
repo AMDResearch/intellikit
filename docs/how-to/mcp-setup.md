@@ -17,6 +17,7 @@ Before configuring MCP servers, ensure you have the following installed.
 - `uv` (recommended) or `pip`
 - [ROCm installation](https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.0/) for GPU-related MCP servers
 - AMD uProf for `uprof-profiler-mcp`
+- The [Omniprobe](https://github.com/AMDResearch/omniprobe) tool on `PATH`, with its Python API importable, for `omniprobe-mcp`
 
 ## Full configuration
 
@@ -48,12 +49,20 @@ To configure MCP servers using `uv` and a cloned IntelliKit repository, set up y
     "uprof-profiler-mcp": {
       "command": "uv",
       "args": ["run", "--directory", "/path/to/intellikit/uprof_mcp", "uprof-profiler-mcp"]
+    },
+    "omniprobe-mcp": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/intellikit/omniprobe", "omniprobe-mcp"],
+      "env": {
+        "PATH": "/path/to/omniprobe-install/omniprobe/bin:/opt/rocm/bin:/usr/bin:/bin",
+        "ROCR_VISIBLE_DEVICES": "0"
+      }
     }
   }
 }
 ```
 
-Replace `/path/to/intellikit` with the actual path to your cloned IntelliKit repository.
+Replace `/path/to/intellikit` with the actual path to your cloned IntelliKit repository. For `omniprobe-mcp`, set `PATH` to include `<prefix>/omniprobe/bin` of your Omniprobe install (the plugins and Omniprobe's Python API are found from there) and ROCm's `bin` (for `rocminfo` and `hipcc`), and pick the GPU with `ROCR_VISIBLE_DEVICES`: MCP clients usually start servers with a minimal environment, so none of these is inherited from your shell. Omniprobe builds older than 149cf2c also need `ROCM_PATH` set to the ROCm they were built against. To install Omniprobe, see [Install Omniprobe](../getting-started/installing-omniprobe.md); `omniprobe-ik check`, run with the same `PATH`, reports whether it is usable.
 
 ## Using pip-installed packages
 
@@ -87,10 +96,11 @@ IntelliKit provides the following MCP servers.
 | `hip-docs-mcp` | `rocm_mcp` | Accesses HIP documentation|
 | `rocminfo-mcp` | `rocm_mcp` | Queries GPU hardware topology|
 | `uprof-profiler-mcp` | `uprof_mcp` | Profiles CPU hotspots using AMD uProf|
+| `omniprobe-mcp` | `omniprobe` | Finds uncoalesced accesses and LDS bank conflicts at source level, and basic-block execution counts; exposes `get_instrumentation_flags`, `analyze_memory`, `analyze_basic_blocks`, `run_analyzer`, and `list_analyzers`|
 
 ## Agent skills
 
-IntelliKit provides installable `SKILL.md` playbooks for Kerncap, Metrix, Linex, Nexus, and Accordo:
+IntelliKit provides installable `SKILL.md` playbooks for Kerncap, Metrix, Linex, Nexus, Omniprobe, and Accordo:
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/AMDResearch/intellikit/main/install/skills/install.sh | bash

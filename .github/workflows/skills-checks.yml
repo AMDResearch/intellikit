@@ -65,7 +65,7 @@ jobs:
       behavioral: "off"
 
   # Whether each skill fires on the prompts it owns and stays quiet on its near
-  # misses. All five skills share one room, so each skill's prompts are also
+  # misses. All six skills share one room, so each skill's prompts are also
   # negatives for the others. This uses the composite action rather than the
   # reusable workflow, which runs every job on one runner and expects Python to
   # be set up already; the action sets up its own.
@@ -143,6 +143,7 @@ jobs:
           - linex-profiling
           - metrix-profiling
           - nexus-trace
+          - omniprobe-memory-access
     # The skill's hooks may build its tool from source before its cases run.
     timeout-minutes: 60
     env:

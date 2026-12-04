@@ -15,6 +15,8 @@ subtrees:
   entries:
   - file: getting-started/installation
     title: Install IntelliKit
+  - file: getting-started/installing-omniprobe
+    title: Install Omniprobe
 
 - caption: How to
   entries:
@@ -35,6 +37,8 @@ subtrees:
     title: Metrix
   - file: tools/linex
     title: Linex
+  - file: tools/omniprobe
+    title: Omniprobe
   - file: tools/nexus
     title: Nexus
   - file: tools/accordo

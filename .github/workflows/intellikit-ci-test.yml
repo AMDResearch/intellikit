@@ -41,6 +41,8 @@ jobs:
               - 'metrix/**'
             nexus:
               - 'nexus/**'
+            omniprobe:
+              - 'omniprobe/**'
             rocm_mcp:
               - 'rocm_mcp/**'
             uprof_mcp:
@@ -57,7 +59,7 @@ jobs:
         run: |
           # Infra changes or non-PR events → test everything
           if [[ "${{ steps.filter.outputs.infra }}" == "true" || "${{ github.event_name }}" != "pull_request" ]]; then
-            echo 'packages=["accordo","kerncap","linex","metrix","nexus","rocm_mcp","uprof_mcp"]' >> "$GITHUB_OUTPUT"
+            echo 'packages=["accordo","kerncap","linex","metrix","nexus","omniprobe","rocm_mcp","uprof_mcp"]' >> "$GITHUB_OUTPUT"
           else
             CHANGES='${{ steps.filter.outputs.changes }}'
             echo "packages=${CHANGES}" >> "$GITHUB_OUTPUT"
@@ -142,20 +144,26 @@ jobs:
             GIT_SHA="${{ github.sha }}"
           fi
 
-          # Subpackage installation with import test
+          # Subpackage installation with import test. The module is named after
+          # the directory, except omniprobe's: it imports as omniprobe_ik, and
+          # "import omniprobe" would pass from the repo root without any install
+          # (the omniprobe/ directory imports as a namespace package).
+          MODULE="${{ matrix.package }}"
+          if [ "$MODULE" = omniprobe ]; then MODULE=omniprobe_ik; fi
+
           if [ "${{ matrix.install_method }}" = "editable" ]; then
             bash .github/scripts/container_exec.sh "
               pip install -e ${{ matrix.package }}
-              python3 -c 'import ${{ matrix.package }}'
+              python3 -c 'import ${MODULE}'
             "
           elif [ "${{ matrix.install_method }}" = "non-editable" ]; then
             bash .github/scripts/container_exec.sh "
               pip install ./${{ matrix.package }}
-              python3 -c 'import ${{ matrix.package }}'
+              python3 -c 'import ${MODULE}'
             "
           elif [ "${{ matrix.install_method }}" = "github" ]; then
             bash .github/scripts/container_exec.sh "
               pip install 'git+https://github.com/AMDResearch/intellikit.git@${GIT_SHA}#subdirectory=${{ matrix.package }}'
-              python3 -c 'import ${{ matrix.package }}'
+              python3 -c 'import ${MODULE}'
             "
           fi
