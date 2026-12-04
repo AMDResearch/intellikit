@@ -1,6 +1,6 @@
 ---
 name: omniprobe-memory-access
-description: Pinpoint which source lines (file:line:column) of a HIP kernel make uncoalesced global memory accesses or cause LDS bank conflicts, measured by recompiling with Omniprobe instrumentation. Use when you must name the inefficient access, after a kernel-level profiler (metrix) shows poor coalescing or LDS bank conflicts, or to verify a memory-access fix. Basic-block analysis gives exact per-block execution counts, not timing. Not for kernel duration or bandwidth (metrix) or per-line stall cycles (linex).
+description: Find which source lines (file:line:column) of an AMD GPU (ROCm, HIP) kernel have inefficient memory access patterns, uncoalesced global accesses or LDS bank conflicts, and how badly, measured by recompiling with Omniprobe instrumentation. Use when you must name the inefficient access, after a kernel-level profiler (metrix) shows poor coalescing or LDS bank conflicts, or to verify a coalescing or padding fix. Basic-block analysis gives exact per-block execution counts, not timing. Not a memory-error or correctness checker (out-of-bounds accesses, races, cuda-memcheck, compute-sanitizer, ASan); not for NVIDIA/CUDA or Intel GPU tools; not for PC sampling; not for kernel duration or bandwidth (metrix) or per-line stall cycles (linex).
 ---
 
 # Omniprobe: which line wastes memory bandwidth
