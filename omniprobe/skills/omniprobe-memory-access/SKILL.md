@@ -1,5 +1,5 @@
 ---
-name: omniprobe-analysis
+name: omniprobe-memory-access
 description: Pinpoint which source lines (file:line:column) of a HIP kernel make uncoalesced global memory accesses or cause LDS bank conflicts, measured by recompiling with Omniprobe instrumentation. Use when you must name the inefficient access, after a kernel-level profiler (metrix) shows poor coalescing or LDS bank conflicts, or to verify a memory-access fix. Basic-block analysis gives exact per-block execution counts, not timing. Not for kernel duration or bandwidth (metrix) or per-line stall cycles (linex).
 ---
 

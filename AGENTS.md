@@ -187,7 +187,7 @@ Not all tools follow the same directory structure:
 |------|--------|------------------|------------|-------|--------|-----|
 | **metrix** | `src/` layout | `metrix/src/metrix/` | N/A | `metrix/tests/` | `metrix/skills/metrix-profiling/` | Yes |
 | **linex** | `src/` layout | `linex/src/linex/` | N/A | `linex/tests/` | `linex/skills/linex-profiling/` | No |
-| **omniprobe** | `src/` layout | `omniprobe/src/omniprobe_ik/` | N/A | `omniprobe/tests/` | `omniprobe/skills/omniprobe-analysis/` | Yes |
+| **omniprobe** | `src/` layout | `omniprobe/src/omniprobe_ik/` | N/A | `omniprobe/tests/` | `omniprobe/skills/omniprobe-memory-access/` | Yes |
 | **rocm_mcp** | `src/` layout | `rocm_mcp/src/rocm_mcp/` | N/A | `rocm_mcp/tests/` | N/A | No |
 | **uprof_mcp** | `src/` layout | `uprof_mcp/src/uprof_mcp/` | N/A | none yet | N/A | No |
 | **accordo** | flat layout | `accordo/accordo/` | `accordo/src/` (runtime compiled) | `accordo/tests/` | `accordo/skills/accordo-validation/` | Yes |
@@ -472,7 +472,7 @@ kerncap/skills/kerncap-isolate/SKILL.md
 linex/skills/linex-profiling/SKILL.md
 metrix/skills/metrix-profiling/SKILL.md
 nexus/skills/nexus-trace/SKILL.md
-omniprobe/skills/omniprobe-analysis/SKILL.md
+omniprobe/skills/omniprobe-memory-access/SKILL.md
 
 # Install skills for AI agents using the install script
 ./install/skills/install.sh                    # local: ./.agents/skills/

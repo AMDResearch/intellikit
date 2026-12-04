@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
-"""Install the omniprobe package, and Omniprobe itself, for the `omniprobe-analysis` cases.
+"""Install the omniprobe package, and Omniprobe itself, for the `omniprobe-memory-access` cases.
 
 Prompts and expectations live in ``evals.json``; this file holds only the
 environment plumbing the dataset format cannot express. The runner calls

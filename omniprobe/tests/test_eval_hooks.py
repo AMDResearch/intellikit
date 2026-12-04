@@ -6,7 +6,7 @@
 import importlib.util
 from pathlib import Path
 
-HOOKS = Path(__file__).resolve().parents[1] / "skills" / "omniprobe-analysis" / "evals" / "hooks.py"
+HOOKS = Path(__file__).resolve().parents[1] / "skills" / "omniprobe-memory-access" / "evals" / "hooks.py"
 
 
 def _load_hooks():
