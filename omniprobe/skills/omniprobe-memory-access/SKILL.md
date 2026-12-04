@@ -29,8 +29,8 @@ Reading the source can suggest a culprit; Omniprobe measures it — report measu
 ## Prerequisites
 
 - AMD GPU with ROCm 7.x (`hipcc`), Linux, and Python 3.10 or later. Validated on gfx90a (MI210) and gfx950.
-- The Omniprobe tool itself, installed separately from IntelliKit, with `<prefix>/omniprobe/bin` on
-  `PATH` (also in the MCP server's `env`): see
+- The Omniprobe tool itself, **commit fb26461 or later**, installed separately from IntelliKit,
+  with `<prefix>/omniprobe/bin` on `PATH` (also in the MCP server's `env`): see
   [Installing Omniprobe](https://github.com/AMDResearch/intellikit/blob/main/docs/getting-started/installing-omniprobe.md).
   This package drives an existing install; it does not bundle or build one.
 - Install: `pip install "git+https://github.com/AMDResearch/intellikit.git#subdirectory=omniprobe"`
@@ -50,13 +50,12 @@ Reading the source can suggest a culprit; Omniprobe measures it — report measu
    - CMake: configure a **fresh** build directory with
      `-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_HIP_FLAGS="$(omniprobe-ik flags memory)"` (or
      `CMAKE_CXX_FLAGS` when hipcc is the C++ compiler).
-   - **Optimisation level:** `-O0` builds (CMake's default build type, or `Debug`) are analyzed too
-     (Omniprobe e807927 and later), but they measure `-O0` code, whose accesses differ from the
-     optimized build's.
+   - **Optimisation level:** `-O0` builds (CMake's default build type, or `Debug`) are analyzed
+     too, but they measure `-O0` code, whose accesses differ from the optimized build's.
    - **Do not add `-fgpu-rdc`** unless the project already uses it: instrumentation does not need
      it. If it does, keep it (`omniprobe-ik flags memory --rdc`); static kernels are then named
      `<name> [clone .intern] [clone .<hash>]`. Multi-file RDC builds link and every kernel is
-     matched with Omniprobe 3003058 or later (older versions fail with `duplicate symbol: __hip_cuid_...`).
+     matched.
 2. **Run the analysis.** `omniprobe-ik memory [options] ./app [app args]` (or
    `omniprobe-ik memory [options] -- ./app --app-option`; `omniprobe-mcp:analyze_memory`, Python
    `Omniprobe().analyze_memory("./app arg")`). The command is split on whitespace (no shell
@@ -102,9 +101,9 @@ instruction) to get the per-wave-execution value the summary prints.
   reported.
 - **Generic (flat) pointers** — every access at `-O0`, and accesses through a pointer loaded from
   memory (`float* a = table->field[k]; a[i]`) — are classified per wave at run time and analyzed as
-  global or LDS (Omniprobe e807927 and later). A wave whose lanes point into different address
-  spaces is counted in `unanalyzed_flat_accesses` and not analyzed (warned). A binary instrumented by
-  an older Omniprobe counts all its flat accesses there.
+  global or LDS. A wave whose lanes point into different address spaces is counted in
+  `unanalyzed_flat_accesses` and not analyzed (warned). If all of a binary's flat accesses land
+  there, it was instrumented by an older Omniprobe: update Omniprobe and rebuild.
 - **Code built without `-g`**: global accesses cannot be matched to a source line and are dropped;
   the summary warns with per-kernel `unattributed_accesses`. Rebuild with `-g`. A few accesses can
   stay unattributed in a kernel that has `-g` (the warning then says `-g` is not missing).
@@ -122,12 +121,12 @@ instruction) to get the per-wave-execution value the summary prints.
 |---|---|---|
 | `NoInstrumentedKernelsError` / "no instrumented kernels" | Binary built without the plugin, or wrong plugin | Rebuild with `$(omniprobe-ik flags memory)`; `make clean` first |
 | "omniprobe executable not found on PATH" / `ImportError: omniprobe.api` | `<prefix>/omniprobe/bin` of an Omniprobe install is not on `PATH` (MCP servers start with a minimal env), or Omniprobe is not installed | `omniprobe-ik check` reports what is missing; the error message names the install page |
-| Link error `duplicate symbol: __hip_cuid_...` | `-fgpu-rdc` with ≥ 2 files on Omniprobe older than 3003058 | Update Omniprobe, or drop `-fgpu-rdc` unless the project needs it |
+| Link error `duplicate symbol: __hip_cuid_...` | `-fgpu-rdc` with ≥ 2 files on an older Omniprobe | Update Omniprobe, or drop `-fgpu-rdc` unless the project needs it |
 | `WARNING: … ran WITHOUT instrumentation` / `uninstrumented_kernels` non-empty | That kernel's file was built without the plugin | Rebuild that file with the flags (every file that defines a kernel) |
 | A kernel or line is missing | Blind spot above, or `--kernel` regex too narrow | See Blind spots; filter on demangled names |
 | `KernelFilterMatchedNothingError` / "matched none of the instrumented kernels" | The `--kernel` regex matches no dispatched kernel (e.g. `^name` on a template kernel `void name<…>`) | The error lists the dispatched kernels; the binary is instrumented, do not rebuild |
 | `RuntimeError: omniprobe exited with code N` | The application itself failed | Run the binary alone first; fix arguments/inputs |
-| "no instrumented kernels" / "no results" naming `ROCM_PATH` or `llvm-objdump`, though the binary was built with the flags | Omniprobe found no ROCm with `llvm/bin/llvm-objdump` (Omniprobe 149cf2c+ searches `ROCM_PATH`, the ROCm it links against, `hipcc`/`rocminfo` on PATH, `/opt/rocm*`; older builds use only `ROCM_PATH` or `/opt/rocm`) | Set `ROCM_PATH=/opt/rocm-<version>` in the shell or MCP `env`; do not rebuild |
+| "no instrumented kernels" / "no results" naming `ROCM_PATH` or `llvm-objdump`, though the binary was built with the flags | Omniprobe found no ROCm with `llvm/bin/llvm-objdump` (it searches `ROCM_PATH`, the ROCm it links against, `hipcc`/`rocminfo` on PATH, `/opt/rocm*`; older Omniprobe builds use only `ROCM_PATH` or `/opt/rocm`) | Set `ROCM_PATH=/opt/rocm-<version>` in the shell or MCP `env`, or update Omniprobe; do not rebuild the application |
 | `omniprobe exited with code 1: omniprobe: ERROR: ...` | Omniprobe rejected its configuration before the application ran (unknown analyzer, missing handler `.so`, unusable Python handler) | The ERROR line names the problem |
 | No GPU / runs on the wrong GPU | `HIP_VISIBLE_DEVICES` set to the same id as `ROCR_VISIBLE_DEVICES` selects nothing | Set only `ROCR_VISIBLE_DEVICES` |
 
@@ -179,7 +178,7 @@ extern "C" __attribute__((visibility("default"))) void getMessageHandlers(const 
 **Python handlers — the quicker path.** A Python module runs through Omniprobe's `PythonHandler`:
 `omniprobe-ik run ./my_handler.py ./app` (Python `run_analyzer("my_handler.py", "./app")`, `omniprobe-mcp:run_analyzer`
 with the `.py` path), on a **memory** build with `-g`. It defines at least one of
-these (Omniprobe b9492cd and later for `handleAddressWave`), and its prints are on stdout:
+these, and its prints are on stdout:
 
 | Function | Called | `msg` keys |
 |---|---|---|
