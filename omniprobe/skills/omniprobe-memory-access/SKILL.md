@@ -30,8 +30,9 @@ Reading the source can suggest a culprit; Omniprobe measures it — report measu
 
 - AMD GPU with ROCm 7.x (`hipcc`), Linux, and Python 3.10 or later. Validated on gfx90a (MI210) and gfx950.
 - The Omniprobe tool itself, installed separately from IntelliKit, with `<prefix>/omniprobe/bin` on
-  `PATH` (also in the MCP server's `env`): see `docs/getting-started/installing-omniprobe.md` in the
-  IntelliKit repository. This package drives an existing install; it does not bundle or build one.
+  `PATH` (also in the MCP server's `env`): see
+  [Installing Omniprobe](https://github.com/AMDResearch/intellikit/blob/main/docs/getting-started/installing-omniprobe.md).
+  This package drives an existing install; it does not bundle or build one.
 - Install: `pip install "git+https://github.com/AMDResearch/intellikit.git#subdirectory=omniprobe"`
 - `omniprobe-ik check` reports whether Omniprobe, its plugins and its Python API are usable.
 
@@ -205,7 +206,8 @@ def handleReport(msg):                  # end of each dispatch
   `omniprobe: ERROR: ... PythonHandler: ...`).
 - Untested: a Python handler inside an application that is itself Python (e.g. Triton) may
   deadlock on the GIL.
-- Test it like the C++ handler: `omniprobe/examples/06_python_handler/` checks a per-line counter on
+- Test it like the C++ handler: the
+  [`06_python_handler` example](https://github.com/AMDResearch/intellikit/tree/main/omniprobe/examples/06_python_handler) checks a per-line counter on
   a kernel with hand-computed counts (16 waves, the last with 40 active lanes).
 
 ## Analyses and their plugins
