@@ -10,8 +10,10 @@ environment plumbing the dataset format cannot express. The runner calls
 The IntelliKit package drives an existing Omniprobe installation and does not
 bundle one. If ``omniprobe`` is already on ``PATH`` it is used; otherwise
 Omniprobe is built from source at ``OMNIPROBE_COMMIT`` into the cache directory
-(needs git, CMake, network access and ROCm with hipcc). Its ``bin`` is put on
-``PATH``, which the agent inherits.
+(needs git, network access, a C++ toolchain, libdwarf and libelf, and ROCm with
+hipcc). CMake, and Ninja when ``make`` is missing, are installed from PyPI into
+the venv if the runner lacks them. Its ``bin`` is put on ``PATH``, which the
+agent inherits.
 
 Inside the IntelliKit repo the checked-out package is always installed into a
 throwaway venv, so a pull request is graded against its own code. In a vendored
@@ -75,7 +77,41 @@ def _gpu_arch(rocm: Path) -> str:
     return archs[0]
 
 
-def _build_omniprobe(cache_dir: str) -> Path:
+def _venv(cache_dir: str, python: str) -> Path:
+    """The hook's throwaway venv in the cache directory, created on first use."""
+    venv_dir = Path(cache_dir) / "venv"
+    if not (venv_dir / "bin" / "pip").is_file():
+        subprocess.run([python, "-m", "venv", str(venv_dir)], check=True)
+    return venv_dir
+
+
+def _build_tools(venv_dir: Path) -> tuple[str, list[str]]:
+    """The cmake binary and generator arguments for the Omniprobe build.
+
+    Tools on PATH are used as found. A missing cmake, and a missing ninja when
+    make (CMake's default generator) is also missing, are installed from PyPI
+    into the venv, as scikit-build-core does for the packages that build with it.
+    """
+    venv_bin = venv_dir / "bin"
+    use_ninja = shutil.which("make") is None
+    found = {name: shutil.which(name) for name in ("cmake", "ninja")}
+    wanted = ["cmake"] if found["cmake"] is None else []
+    if use_ninja and found["ninja"] is None:
+        wanted.append("ninja")
+    if wanted:
+        subprocess.run(
+            [str(venv_bin / "pip"), "install", "--quiet", *wanted],
+            check=True,
+            timeout=INSTALL_TIMEOUT_S,
+        )
+    cmake = found["cmake"] or str(venv_bin / "cmake")
+    if not use_ninja:
+        return cmake, []
+    ninja = found["ninja"] or str(venv_bin / "ninja")
+    return cmake, ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}"]
+
+
+def _build_omniprobe(cache_dir: str, venv_dir: Path) -> Path:
     """Build and install Omniprobe at OMNIPROBE_COMMIT; return its bin directory."""
     root = Path(cache_dir) / f"omniprobe-{OMNIPROBE_COMMIT}"
     bin_dir = root / "install" / "omniprobe" / "bin"
@@ -91,13 +127,15 @@ def _build_omniprobe(cache_dir: str) -> Path:
     )
     rocm = _rocm_path()
     build = root / "build"
+    cmake, generator = _build_tools(venv_dir)
     subprocess.run(
         [
-            "cmake",
+            cmake,
             "-S",
             str(src),
             "-B",
             str(build),
+            *generator,
             f"-DROCM_PATH={rocm}",
             f"-DCMAKE_HIP_ARCHITECTURES={_gpu_arch(rocm)}",
             f"-DCMAKE_INSTALL_PREFIX={root / 'install'}",
@@ -109,9 +147,9 @@ def _build_omniprobe(cache_dir: str) -> Path:
     )
     jobs = str(min(os.cpu_count() or 1, 8))
     subprocess.run(
-        ["cmake", "--build", str(build), "-j", jobs], check=True, timeout=INSTALL_TIMEOUT_S
+        [cmake, "--build", str(build), "-j", jobs], check=True, timeout=INSTALL_TIMEOUT_S
     )
-    subprocess.run(["cmake", "--install", str(build)], check=True, timeout=INSTALL_TIMEOUT_S)
+    subprocess.run([cmake, "--install", str(build)], check=True, timeout=INSTALL_TIMEOUT_S)
     return bin_dir
 
 
@@ -126,7 +164,7 @@ def setup_session(cache_dir: str) -> dict[str, str]:
     # requirements go into the venv below, whether built here or reused.
     requirements = None
     if shutil.which("omniprobe") is None:
-        bin_dir = _build_omniprobe(cache_dir)
+        bin_dir = _build_omniprobe(cache_dir, _venv(cache_dir, python))
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         requirements = bin_dir.parents[2] / "src" / "omniprobe" / "requirements.txt"
 
@@ -144,8 +182,7 @@ def setup_session(cache_dir: str) -> dict[str, str]:
         if probe.returncode == 0:
             return {}
 
-    venv_dir = Path(cache_dir) / "venv"
-    subprocess.run([python, "-m", "venv", str(venv_dir)], check=True)
+    venv_dir = _venv(cache_dir, python)
     pip = str(venv_dir / "bin" / "pip")
     source = local or GIT_SOURCE
     subprocess.run([pip, "install", "--quiet", str(source)], check=True, timeout=INSTALL_TIMEOUT_S)
