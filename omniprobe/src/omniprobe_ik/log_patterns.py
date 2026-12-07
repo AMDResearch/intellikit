@@ -3,14 +3,17 @@
 
 """Every piece of Omniprobe's log text this package recognizes, in one place.
 
-Omniprobe's Python API returns analysis results but not why a run produced none
-(an uninstrumented kernel, a kernel filter that matched nothing, a missing ROCm
-tool, an interceptor that never loaded). Until it reports that as structured
-status, this package reads it from the text Omniprobe prints to stdout/stderr.
+Omniprobe a341f3e and later report why a run produced what it did (an
+uninstrumented kernel, a kernel filter that matched nothing, a missing ROCm tool,
+an interceptor that never loaded) as a structured run status, and this package
+reads it from there (see "Run status" in api.py). For older Omniprobe it falls
+back to the text Omniprobe prints to stdout/stderr, using the patterns below.
 That text is not a stable interface, so all of it lives here: when Omniprobe
 changes a message, this is the file to update, and the tests that feed these
 messages in (``tests/test_uninstrumented.py``, ``tests/test_raw.py``) are the
-ones that notice.
+ones that notice. Only OMNIPROBE_MESSAGE (and the CLI's UNINSTRUMENTED_SUMMARY
+filter on it) is used with a run status too: Omniprobe's own WARNING/ERROR lines
+are passed through verbatim, and the status does not carry warnings.
 
 The Omniprobe commit after which each message appears is noted where it matters.
 """
@@ -63,6 +66,10 @@ FILTER_CANDIDATE = re.compile(r"^  (.+?)(?: \(\d+ dispatch(?:es)?\))?$")
 # "omniprobe: WARNING: ..." / "omniprobe: ERROR: ..." with indented continuation
 # lines, passed through verbatim (api.omniprobe_messages).
 OMNIPROBE_MESSAGE = re.compile(r"omniprobe: (?:WARNING|ERROR): .*(?:\n  .*)*")
+
+# The pass-through message that is Omniprobe's exit summary of uninstrumented kernels
+# (interceptor.cc, fb26461); the CLI leaves it out, as uninstrumented_warning says it.
+UNINSTRUMENTED_SUMMARY = "ran uninstrumented because no instrumented clone was found"
 
 # Omniprobe 149cf2c+ ends configuration errors with this and exit status 1 (raw.run).
 OMNIPROBE_ERROR = "omniprobe: ERROR:"

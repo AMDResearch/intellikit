@@ -219,15 +219,13 @@ def _command(args) -> str:
     return " ".join([args.target, *app_args])
 
 
-# Omniprobe's exit summary of uninstrumented kernels (interceptor.cc, fb26461).
-_UNINSTRUMENTED_SUMMARY = "ran uninstrumented because no instrumented clone was found"
-
-
 def _forwarded_messages(messages) -> list[str]:
     """Omniprobe's own warnings (e.g. dropped handler reports) to show, except its
     uninstrumented-kernel summary: uninstrumented_warning says that, without the HIP
     runtime's helper kernels."""
-    return [m for m in messages or [] if _UNINSTRUMENTED_SUMMARY not in m]
+    from omniprobe_ik import log_patterns
+
+    return [m for m in messages or [] if log_patterns.UNINSTRUMENTED_SUMMARY not in m]
 
 
 def run_command(args) -> int:

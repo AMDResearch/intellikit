@@ -423,8 +423,11 @@ class _CapturingSubprocess:
         return completed
 
 
-def _uninstrumented(upstream_result, log: Optional[str]) -> Optional[list[str]]:
-    """Uninstrumented kernel names: upstream's own list and the per-dispatch log lines, merged.
+def _uninstrumented(upstream_result, log: Optional[str], status=None) -> Optional[list[str]]:
+    """Uninstrumented kernel names: from the run status, else upstream's list and the log, merged.
+
+    With a run status (Omniprobe a341f3e+) its records are the answer: each is one
+    atomic write, so none is lost. Otherwise:
 
     Upstream parses the summary Omniprobe prints at exit, but other Omniprobe threads
     still write to stderr then and can split an entry mid-line ("... (1 dispatchComms
@@ -432,6 +435,8 @@ def _uninstrumented(upstream_result, log: Optional[str]) -> Optional[list[str]]:
     runs). The per-dispatch "No instrumented alternative found for" lines are written
     earlier and stay intact, so both sources are used.
     """
+    if has_status_channel(status):
+        return [k for k in status.uninstrumented_kernels if not k.startswith("__amd_rocclr_")]
     reported = getattr(upstream_result, "uninstrumented_kernels", None)
     if not isinstance(reported, dict):
         return None if log is None else parse_uninstrumented_kernels(log)
@@ -459,6 +464,94 @@ def _call_capturing_log(func, **kwargs):
     return result, proxy.log
 
 
+# ---------------------------------------------------------------------------
+# Run status: Omniprobe's structured diagnostics, with its log as the fallback
+# ---------------------------------------------------------------------------
+#
+# Omniprobe a341f3e and later write a status file (Omniprobe's docs/run-status.md):
+# every upstream result has ``status`` (a ``RunStatus``) and a failed run raises
+# ``OmniprobeRunError`` carrying it. Where the status has ``channel`` set, every
+# diagnosis below is read from it and no log text is matched. Older Omniprobe has no
+# status, or one with ``channel`` False ("unknown"), and the diagnoses fall back to
+# the messages in log_patterns.py. Omniprobe's own WARNING/ERROR lines are passed
+# through from the log in both cases (omniprobe_messages): the status does not carry
+# warnings, and the pass-through is meant for messages this wrapper does not know.
+
+
+def has_status_channel(status) -> bool:
+    """Whether *status* is a run status from an Omniprobe that writes one."""
+    return getattr(status, "channel", False) is True
+
+
+def run_status_type(omniprobe_path: Optional[str] = None):
+    """Omniprobe's ``RunStatus`` class, or None if the Omniprobe found predates it."""
+    try:
+        from omniprobe.api import RunStatus
+    except ImportError:
+        if not _add_upstream_source_to_path(omniprobe_path):
+            return None
+        try:
+            from omniprobe.api import RunStatus
+        except ImportError:
+            return None
+    return RunStatus
+
+
+def _status_kernel_filter_missed(status) -> Optional[tuple[str, list[str]]]:
+    if (
+        status.kernel_filter is not None
+        and status.kernel_filter_matched == 0
+        and status.kernel_filter_excluded
+    ):
+        return status.kernel_filter, list(status.kernel_filter_excluded)
+    return None
+
+
+def _run_error(err: RuntimeError, status) -> Exception:
+    """The exception for an omniprobe run that exited non-zero, from its run status.
+
+    A malformed dispatch spec becomes ``ValueError``; launcher and handler errors
+    make the message, with the ROCM_PATH advice for a missing ROCm. Without such
+    errors the original exception is returned unchanged.
+    """
+    spec = [e.message for e in status.launcher_errors if e.kind == "dispatch_spec"]
+    if status.dispatch_spec_error:
+        spec.append(status.dispatch_spec_error)
+    if spec:
+        return ValueError(spec[0])
+    lines = [f"omniprobe: ERROR: {e.message}" for e in status.launcher_errors]
+    lines += status.handler_errors
+    if not lines:
+        return err
+    returncode = getattr(err, "returncode", None)
+    text = f"omniprobe exited with code {returncode}: " + "\n".join(lines)
+    if any(e.kind == "no_rocm" for e in status.launcher_errors):
+        text += "\n" + environment_problem(None, status)
+    try:
+        return type(err)(text, returncode, status)
+    except TypeError:
+        return RuntimeError(text)
+
+
+def _call_upstream(func, **kwargs):
+    """Call an upstream analysis method; return (result, log or None, run status or None)."""
+    try:
+        result, log = _call_capturing_log(func, **kwargs)
+    except RuntimeError as err:
+        status = getattr(err, "status", None)
+        if not has_status_channel(status):
+            raise
+        new = _run_error(err, status)
+        if new is err:
+            raise
+        raise new from err
+    status = getattr(result, "status", None)
+    if has_status_channel(status) and status.dispatch_spec_error:
+        # LOGDUR_DISPATCHES rejected by the runtime: nothing was instrumented.
+        raise ValueError(status.dispatch_spec_error)
+    return result, log, status
+
+
 def uninstrumented_warning(kernels: Optional[list[str]]) -> Optional[str]:
     """The warning text for kernels that ran uninstrumented, or None."""
     if not kernels:
@@ -477,8 +570,12 @@ def _warn_uninstrumented(kernels: Optional[list[str]]) -> None:
         logger.warning(message)
 
 
-def environment_problem(log: Optional[str]) -> Optional[str]:
+def environment_problem(log: Optional[str], status=None) -> Optional[str]:
     """Why Omniprobe's own environment, not the build, kept it from reporting, or None.
+
+    With a run status (Omniprobe a341f3e+): a ``no_rocm`` launcher error, a kernelDB
+    failure whose llvm-objdump does not exist, or an interceptor that never loaded.
+    Otherwise, from the log:
 
     Omniprobe 149cf2c and later pick a ROCm with llvm-objdump themselves and print
     ``omniprobe: ERROR: no ROCm installation ...`` or ``kernelDB could not read ...``
@@ -488,11 +585,27 @@ def environment_problem(log: Optional[str]) -> Optional[str]:
     reports nothing although it found the instrumented clones. If the interceptor never
     printed ``HSA intercept registered``, it did not load at all.
     """
-    if not log:
+    structured = has_status_channel(status)
+    if not structured and not log:
         return None
     rocm = os.environ.get("ROCM_PATH")
     where = f"ROCM_PATH is {rocm!r}" if rocm else "ROCM_PATH is not set, so /opt/rocm is assumed"
-    if log_patterns.NO_ROCM_WITH_OBJDUMP in log or log_patterns.KERNELDB_UNREADABLE in log:
+    if structured:
+        no_rocm = any(e.kind == "no_rocm" for e in status.launcher_errors)
+        missing_tool = next(
+            (f.objdump for f in status.kerneldb_failures if not f.objdump_exists), None
+        )
+        helper_failed = False
+        loaded = status.interceptor_loaded
+    else:
+        no_rocm = (
+            log_patterns.NO_ROCM_WITH_OBJDUMP in log or log_patterns.KERNELDB_UNREADABLE in log
+        )
+        missing = log_patterns.MISSING_TOOL.search(log)
+        missing_tool = missing.group(1) if missing else None
+        helper_failed = log_patterns.HELPER_COMMAND_FAILED in log
+        loaded = log_patterns.INTERCEPT_REGISTERED in log or log_patterns.ANY_ALTERNATIVE in log
+    if no_rocm:
         # Omniprobe 149cf2c+ finds its ROCm itself and says so when it cannot.
         return (
             f"Omniprobe could not find a ROCm installation with llvm-objdump ({where}), so it "
@@ -500,15 +613,14 @@ def environment_problem(log: Optional[str]) -> Optional[str]:
             "built against (e.g. /opt/rocm-<version>) in the shell, or in the MCP server's "
             "'env' configuration, and rerun."
         )
-    missing = log_patterns.MISSING_TOOL.search(log)
-    if missing or log_patterns.HELPER_COMMAND_FAILED in log:
-        what = f"could not run {missing.group(1)}" if missing else "had a helper command fail"
+    if missing_tool or helper_failed:
+        what = f"could not run {missing_tool}" if missing_tool else "had a helper command fail"
         return (
             f"Omniprobe {what} ({where}). Set ROCM_PATH to the ROCm installation Omniprobe was "
             "built against (e.g. /opt/rocm-<version>) in the shell, or in the MCP server's "
             "'env' configuration, and rerun."
         )
-    if log_patterns.INTERCEPT_REGISTERED not in log and log_patterns.ANY_ALTERNATIVE not in log:
+    if not loaded:
         return (
             "Omniprobe's interceptor did not load, so no dispatch was observed. Check the "
             f"environment Omniprobe runs in ({where}; PATH, LD_LIBRARY_PATH, and in an MCP setup "
@@ -517,12 +629,16 @@ def environment_problem(log: Optional[str]) -> Optional[str]:
     return None
 
 
-def kernel_filter_missed(log: Optional[str]) -> Optional[tuple[str, list[str]]]:
+def kernel_filter_missed(log: Optional[str], status=None) -> Optional[tuple[str, list[str]]]:
     """(filter, dispatched kernel names) if Omniprobe said the filter matched nothing, else None.
 
-    Omniprobe b71927b and later print this at exit when instrumented kernels ran but
-    the ``-k`` filter excluded every one of them.
+    With a run status (Omniprobe a341f3e+): ``kernel_filter`` set, no dispatch matched
+    and some were excluded; the names are the excluded kernels. Otherwise from the
+    log: Omniprobe b71927b and later print this at exit when instrumented kernels ran
+    but the ``-k`` filter excluded every one of them.
     """
+    if has_status_channel(status):
+        return _status_kernel_filter_missed(status)
     if not log:
         return None
     match = log_patterns.FILTER_MISSED.search(log)
@@ -567,16 +683,16 @@ def omniprobe_messages(log: Optional[str]) -> list[str]:
     return seen
 
 
-def _raise_no_data(analysis, command, kernel_filter, uninstrumented, log) -> None:
+def _raise_no_data(analysis, command, kernel_filter, uninstrumented, log, status=None) -> None:
     messages = omniprobe_messages(log)
-    missed = kernel_filter_missed(log)
+    missed = kernel_filter_missed(log, status)
     if missed is not None:
         used_filter, dispatched = missed
         text = kernel_filter_message(command, kernel_filter or used_filter, dispatched)
         if messages:
             text += "\nOmniprobe's own messages:\n" + "\n".join(messages)
         raise KernelFilterMatchedNothingError(text, dispatched)
-    lines = [_no_data_message(analysis, command, kernel_filter, uninstrumented, log)]
+    lines = [_no_data_message(analysis, command, kernel_filter, uninstrumented, log, status)]
     if messages:
         lines.append("Omniprobe's own messages:\n" + "\n".join(messages))
     raise NoInstrumentedKernelsError("\n".join(lines))
@@ -588,11 +704,17 @@ def _no_data_message(
     kernel_filter: Optional[str],
     uninstrumented: Optional[list[str]] = None,
     log: Optional[str] = None,
+    status=None,
 ) -> str:
-    env_problem = environment_problem(log)
+    env_problem = environment_problem(log, status)
     if env_problem:
         lines = [f"Omniprobe reported no results for {command!r}: {env_problem}"]
-        if log and log_patterns.FOUND_ALTERNATIVE in log:
+        if has_status_channel(status):
+            # kernelDB failed on a code object whose kernels still ran instrumented.
+            instrumented = any(not f.objdump_exists for f in status.kerneldb_failures)
+        else:
+            instrumented = bool(log) and log_patterns.FOUND_ALTERNATIVE in log
+        if instrumented:
             lines.append(
                 "The application is instrumented (Omniprobe found its instrumented kernels); "
                 "do not rebuild it."
@@ -788,17 +910,19 @@ class Omniprobe:
                 because the application was not compiled with
                 ``instrumentation_flags("memory")``.
         """
-        upstream_result, log = _call_capturing_log(
+        upstream_result, log, status = _call_upstream(
             self._upstream.analyze_memory,
             command=command,
             kernel_filter=kernel_filter,
             dispatches=dispatches,
         )
         result = self._convert_memory_result(upstream_result)
-        result.uninstrumented_kernels = _uninstrumented(upstream_result, log)
+        result.uninstrumented_kernels = _uninstrumented(upstream_result, log, status)
         result.omniprobe_messages = omniprobe_messages(log)
         if not result.kernels:
-            _raise_no_data("memory", command, kernel_filter, result.uninstrumented_kernels, log)
+            _raise_no_data(
+                "memory", command, kernel_filter, result.uninstrumented_kernels, log, status
+            )
         _warn_uninstrumented(result.uninstrumented_kernels)
         return result
 
@@ -833,14 +957,14 @@ class Omniprobe:
                 because the application was not compiled with
                 ``instrumentation_flags("basic_blocks")``.
         """
-        upstream_result, log = _call_capturing_log(
+        upstream_result, log, status = _call_upstream(
             self._upstream.analyze_basic_blocks,
             command=command,
             kernel_filter=kernel_filter,
             dispatches=dispatches,
         )
         result = self._convert_bb_result(upstream_result)
-        result.uninstrumented_kernels = _uninstrumented(upstream_result, log)
+        result.uninstrumented_kernels = _uninstrumented(upstream_result, log, status)
         result.omniprobe_messages = omniprobe_messages(log)
         if not result.kernels:
             _raise_no_data(
@@ -849,6 +973,7 @@ class Omniprobe:
                 kernel_filter,
                 result.uninstrumented_kernels,
                 log,
+                status,
             )
         _warn_uninstrumented(result.uninstrumented_kernels)
         return result
