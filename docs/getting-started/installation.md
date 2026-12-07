@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Install IntelliKit tools and agent skills from Git or using pip. Covers system requirements, quick install, individual packages, and install script options."
-        "keywords": "IntelliKit, install, ROCm, AMD Instinct, GPU, pip, uv, Python, Kerncap, Metrix, Linex, Nexus, Accordo"
+        "keywords": "IntelliKit, install, ROCm, AMD Instinct, GPU, pip, uv, Python, Kerncap, Metrix, Linex, Omniprobe, Nexus, Accordo"
 ---
 
 # Install IntelliKit
@@ -30,6 +30,25 @@ sudo dnf install -y cmake libdwarf-devel libzstd-devel
 If these packages are missing, the installation script (`install/tools/install.sh`) will exit with an error listing the missing packages. For convenience, the
 [IntelliKit Docker image](https://github.com/AMDResearch/intellikit/blob/main/docker/Dockerfile) already includes these dependencies.
 
+### External tool for Omniprobe
+
+Omniprobe, like uProf MCP, depends on a tool installed separately: it drives a separate tool of the
+same name rather than bundling one. Installing the IntelliKit package does not install
+[Omniprobe](https://github.com/AMDResearch/omniprobe), and nothing fails at install time if it is
+absent — the package only reports the problem when you ask it to analyze something.
+
+To build and install Omniprobe, see [Install Omniprobe](installing-omniprobe.md). To use it, put
+`<prefix>/omniprobe/bin` of the install on your `PATH`, with ROCm's `bin` (for `rocminfo` and
+`hipcc`); the package finds the instrumentation plugins and Omniprobe's Python API from the
+`omniprobe` executable there. Then run:
+
+```bash
+omniprobe-ik check
+```
+
+It reports the executable, plugins, Python API, GPU architecture and ROCm match, and exits 1 if
+anything is missing. Every "not found" error from the package names `PATH` and the install page.
+
 ## Quick install
 
 You can quickly install all IntelliKit tools directly from Git:
@@ -50,7 +69,7 @@ To install a single IntelliKit package from Git:
 
 ```bash
 pip install "git+https://github.com/AMDResearch/intellikit.git#subdirectory=metrix"
-# Also: accordo, kerncap, linex, nexus, rocm_mcp, uprof_mcp
+# Also: accordo, kerncap, linex, nexus, omniprobe, rocm_mcp, uprof_mcp
 ```
 
 ## Editable install (development)
