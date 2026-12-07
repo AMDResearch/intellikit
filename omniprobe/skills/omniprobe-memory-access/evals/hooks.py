@@ -10,10 +10,15 @@ environment plumbing the dataset format cannot express. The runner calls
 The IntelliKit package drives an existing Omniprobe installation and does not
 bundle one. If ``omniprobe`` is already on ``PATH`` it is used; otherwise
 Omniprobe is built from source at ``OMNIPROBE_COMMIT`` into the cache directory
-(needs git, network access, a C++ toolchain, libdwarf and libelf, and ROCm with
-hipcc). CMake, and Ninja when ``make`` is missing, are installed from PyPI into
-the venv if the runner lacks them. Its ``bin`` is put on ``PATH``, which the
-agent inherits.
+(needs git, network access, a C++ toolchain, and ROCm with hipcc). CMake, and
+Ninja when ``make`` is missing, are installed from PyPI into the venv if the
+runner lacks them. Its ``bin`` is put on ``PATH``, which the agent inherits.
+
+Omniprobe builds KernelDB, which compiles against libdwarf and libelf. When the
+libdwarf, libelf, or libzstd headers are missing, their Ubuntu packages are
+downloaded with a private apt index, unpacked into the cache, and pointed to
+through the compiler and loader search paths, as the Accordo and Nexus hooks
+do, so nothing on the runner changes and no root is needed.
 
 Inside the IntelliKit repo the checked-out package is always installed into a
 throwaway venv, so a pull request is graded against its own code. In a vendored
@@ -24,6 +29,7 @@ reused; otherwise IntelliKit ``main`` is installed into the venv.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -42,6 +48,23 @@ LAUNCHER_REQUIREMENTS = ["pyfiglet"]
 # architecture; 30 minutes leaves room for a slow runner or mirror.
 INSTALL_TIMEOUT_S = 30 * 60
 
+# The development packages KernelDB builds against (docker/Dockerfile installs
+# the same set), and the directories its CMake searches for libdwarf.h.
+NATIVE_DEV_PACKAGES = ("libdwarf-dev", "libelf-dev", "libzstd-dev")
+NATIVE_RUNTIME_PREFIXES = ("libdwarf", "libelf", "libzstd")
+LIBDWARF_HEADER_DIRS = (
+    "/usr/include",
+    "/usr/include/libdwarf",
+    "/usr/include/libdwarf-0",
+    "/usr/local/include/libdwarf",
+    "/usr/local/include/libdwarf-0",
+)
+NATIVE_HEADERS = {
+    "libdwarf.h": LIBDWARF_HEADER_DIRS,
+    "libelf.h": ("/usr/include", "/usr/local/include"),
+    "zstd.h": ("/usr/include", "/usr/local/include"),
+}
+
 
 def _local_source() -> Path | None:
     """The tool's directory when this file sits in an IntelliKit checkout."""
@@ -50,6 +73,92 @@ def _local_source() -> Path | None:
     if tool_dir.name == PACKAGE and (tool_dir / "pyproject.toml").is_file():
         return tool_dir
     return None
+
+
+def _prepend_env(name: str, *paths: Path) -> None:
+    """Put ``paths`` ahead of whatever ``name`` already holds."""
+    parts = [str(p) for p in paths]
+    if os.environ.get(name):
+        parts.append(os.environ[name])
+    os.environ[name] = os.pathsep.join(parts)
+
+
+def _unpack_native_deps(cache_dir: str) -> None:
+    """Unpack KernelDB's Ubuntu build dependencies into the cache, unprivileged."""
+    apt_get, apt_cache, dpkg = (shutil.which(tool) for tool in ("apt-get", "apt-cache", "dpkg"))
+    if apt_get is None or apt_cache is None or dpkg is None:
+        msg = (
+            "Omniprobe's build headers are missing and this runner has no apt-get/dpkg to "
+            f"fetch them; install {' '.join(NATIVE_DEV_PACKAGES)} on the runner."
+        )
+        raise RuntimeError(msg)
+
+    root = Path(cache_dir) / "native"
+    lists, archives, debs, sysroot = (
+        root / "lists",
+        root / "archives",
+        root / "debs",
+        root / "sysroot",
+    )
+    for d in (lists / "partial", archives / "partial", debs, sysroot):
+        d.mkdir(parents=True, exist_ok=True)
+    # A private index and cache: `update` and `download` then need no root and
+    # leave the runner's own apt state alone.
+    apt_opts = [
+        "-o",
+        f"Dir::State::Lists={lists}",
+        "-o",
+        f"Dir::Cache={root}",
+        "-o",
+        f"Dir::Cache::archives={archives}",
+        "-o",
+        "Debug::NoLocking=1",
+    ]
+    # Not checked: one unreachable or unsigned third-party source fails the whole
+    # update even when the distribution's own indexes arrived. The download
+    # below fails clearly if the packages are really unavailable.
+    subprocess.run([apt_get, *apt_opts, "-qq", "update"], check=False, timeout=INSTALL_TIMEOUT_S)
+
+    # The -dev packages' .so links point into their runtime packages, whose
+    # names change between releases (libdwarf1 vs libdwarf1t64), so read them.
+    depends = subprocess.run(
+        [
+            apt_cache,
+            *apt_opts,
+            "depends",
+            "--no-recommends",
+            "--no-suggests",
+            *NATIVE_DEV_PACKAGES,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    runtime = {
+        name
+        for name in re.findall(r"^\s+Depends: (\S+)$", depends, re.MULTILINE)
+        if name.startswith(NATIVE_RUNTIME_PREFIXES) and name not in NATIVE_DEV_PACKAGES
+    }
+    subprocess.run(
+        [apt_get, *apt_opts, "-qq", "download", *NATIVE_DEV_PACKAGES, *sorted(runtime)],
+        check=True,
+        cwd=debs,
+        timeout=INSTALL_TIMEOUT_S,
+    )
+    for deb in sorted(debs.glob("*.deb")):
+        subprocess.run([dpkg, "-x", str(deb), str(sysroot)], check=True)
+
+    include = sysroot / "usr" / "include"
+    libdir = next(sysroot.glob("usr/lib/*/libdwarf.so")).parent
+    # KernelDB finds libdwarf.h through CMAKE_INCLUDE_PATH and the other headers
+    # through the compiler's path (libdwarf's own directory included, whichever
+    # include style a source uses), links `dwarf elf zstd` by bare name, and the
+    # agent's tools load the libraries at run time.
+    header_dirs = [d for d in (include / "libdwarf-0", include / "libdwarf", include) if d.is_dir()]
+    _prepend_env("CMAKE_INCLUDE_PATH", *header_dirs)
+    _prepend_env("CPATH", *header_dirs)
+    _prepend_env("LIBRARY_PATH", libdir)
+    _prepend_env("LD_LIBRARY_PATH", libdir)
 
 
 def _rocm_path() -> Path:
@@ -164,6 +273,11 @@ def setup_session(cache_dir: str) -> dict[str, str]:
     # requirements go into the venv below, whether built here or reused.
     requirements = None
     if shutil.which("omniprobe") is None:
+        headers_present = all(
+            any(Path(d, header).is_file() for d in dirs) for header, dirs in NATIVE_HEADERS.items()
+        )
+        if not headers_present:
+            _unpack_native_deps(cache_dir)
         bin_dir = _build_omniprobe(cache_dir, _venv(cache_dir, python))
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         requirements = bin_dir.parents[2] / "src" / "omniprobe" / "requirements.txt"
