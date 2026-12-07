@@ -234,6 +234,32 @@ skip_no_gpu = pytest.mark.skipif(
 )
 skip_no_hipcc = pytest.mark.skipif(not _has_hipcc(), reason="hipcc not available on PATH")
 
+# L2 cache-line size by architecture in Omniprobe (dh_comms include/gpu_arch_constants.h
+# at Omniprobe fb26461): 128 bytes on these, 64 on gfx906/gfx908, and other archs are
+# not analyzed for cache lines. The exact excess-cache-line counts asserted by the
+# calibration and build-mode tests assume 128-byte lines.
+CACHE_LINE_128B_ARCHS = frozenset({"gfx90a", "gfx940", "gfx941", "gfx942", "gfx950"})
+
+
+def _gpu_arch():
+    """The first GPU's gfx architecture, or *None* (also when no GPU is visible)."""
+    if _HIP_DEVICES <= 0:
+        return None
+    from omniprobe_ik.api import detect_offload_arch
+
+    return detect_offload_arch()
+
+
+GPU_ARCH = _gpu_arch()
+
+skip_unless_128b_cache_lines = pytest.mark.skipif(
+    GPU_ARCH not in CACHE_LINE_128B_ARCHS,
+    reason=(
+        f"expected excess-cache-line counts assume 128-byte cache lines "
+        f"({', '.join(sorted(CACHE_LINE_128B_ARCHS))}); this GPU is {GPU_ARCH}"
+    ),
+)
+
 
 def _compile(tmp_path_factory, source_text, name, analysis):
     """Compile *source_text* and return the binary's path.

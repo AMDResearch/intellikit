@@ -10,7 +10,7 @@ name = "omniprobe-ik"
 dynamic = ["version"]
 description = "Omniprobe: source-level GPU memory coalescing and LDS bank-conflict analysis"
 authors = [
-    { name = "AMD Research", email = "dl.amd.intellikit@amd.com" },
+    { name = "Rene van Oostrum", email = "Rene.vanOostrum@amd.com" },
 ]
 license = {text = "MIT"}
 readme = "README.md"

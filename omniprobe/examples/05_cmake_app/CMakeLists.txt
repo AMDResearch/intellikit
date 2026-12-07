@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 cmake_minimum_required(VERSION 3.21)
 project(omniprobe_cmake_example LANGUAGES CXX HIP)
 

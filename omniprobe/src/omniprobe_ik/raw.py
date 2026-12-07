@@ -23,14 +23,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Optional
 
+from . import log_patterns
 from .api import (
     _NOT_INSTALLED,
     omniprobe_messages,
     KernelFilterMatchedNothingError,
     find_plugin_dir,
+    has_status_channel,
     kernel_filter_message,
     kernel_filter_missed,
+    launcher_error_line,
     parse_uninstrumented_kernels,
+    run_status_type,
 )
 
 # Analyzer names Omniprobe accepts with -a, and the plugin each needs at compile time.
@@ -57,6 +61,10 @@ class AnalyzerRun:
     uninstrumented_kernels: list[str] = field(default_factory=list)
     # Omniprobe's own "omniprobe: WARNING/ERROR:" messages, verbatim.
     omniprobe_messages: list[str] = field(default_factory=list)
+    # The run's status (Omniprobe's RunStatus, from OMNIPROBE_STATUS_FILE; Omniprobe
+    # 9975ca8+). None when the Omniprobe that ran does not write one: the diagnoses
+    # then come from the log.
+    status: Optional[object] = None
 
     @property
     def log(self) -> str:
@@ -133,7 +141,7 @@ def run_analyzer(
     ``ANALYZER_PLUGINS`` and ``instrumentation_flags``).
     """
     exe = _omniprobe_exe(omniprobe_path)
-    env = None
+    env = dict(os.environ)
     if python_handler is None and analyzer.endswith(".py"):
         python_handler = analyzer
     if python_handler is not None:
@@ -141,11 +149,13 @@ def run_analyzer(
         if not handler.is_file():
             raise FileNotFoundError(f"Python handler not found: {handler}")
         analyzer = "PythonHandler"
-        env = {**os.environ, "OMNIPROBE_PYTHON_HANDLER": str(handler)}
+        env["OMNIPROBE_PYTHON_HANDLER"] = str(handler)
     if analyzer.endswith(".so"):
         analyzer = str(Path(analyzer).resolve())
     with tempfile.TemporaryDirectory(prefix="omniprobe_ik_") as tmp:
         out = Path(tmp) / "output.json"
+        status_file = Path(tmp) / "run.status"
+        env["OMNIPROBE_STATUS_FILE"] = str(status_file)
         args = [exe, "-i", "-a", analyzer, "-t", log_format, "-d", dispatches]
         if log_format == "json":
             args += ["-o", str(out)]
@@ -155,6 +165,17 @@ def run_analyzer(
         args += ["--", *shlex.split(command)]
         completed = subprocess.run(args, capture_output=True, text=True, env=env)
         output = out.read_text() if out.exists() else ""
+        status_type = run_status_type(omniprobe_path)
+        status = status_type.from_file(status_file) if status_type is not None else None
+    if not has_status_channel(status):
+        status = None
+    log = f"{completed.stdout}\n{completed.stderr}"
+    if status is not None:
+        uninstrumented = [
+            k for k in status.uninstrumented_kernels if not k.startswith("__amd_rocclr_")
+        ]
+    else:
+        uninstrumented = parse_uninstrumented_kernels(log)
     run = AnalyzerRun(
         analyzer=analyzer,
         command=command,
@@ -162,31 +183,46 @@ def run_analyzer(
         stdout=completed.stdout,
         stderr=completed.stderr,
         output=output,
-        uninstrumented_kernels=parse_uninstrumented_kernels(
-            f"{completed.stdout}\n{completed.stderr}"
-        ),
-        omniprobe_messages=omniprobe_messages(f"{completed.stdout}\n{completed.stderr}"),
+        uninstrumented_kernels=uninstrumented,
+        omniprobe_messages=omniprobe_messages(log),
+        status=status,
     )
     if python_handler is not None:
         # Omniprobe 13ca707 fell back to its default handler (exit 0) when the module was
         # unusable; 5b34ae3 and later exit 1, which the check below reports.
-        failed = [
-            line for line in completed.stderr.splitlines() if "no Python handler installed" in line
-        ]
+        if status is not None:
+            failed = [e.message for e in status.launcher_errors if e.kind == "python_handler"]
+            failed += status.handler_errors
+        else:
+            failed = [
+                line
+                for line in completed.stderr.splitlines()
+                if log_patterns.NO_PYTHON_HANDLER in line
+            ]
         if failed and check:
             raise RuntimeError(f"Python handler not used: {failed[0]}")
+    if check and status is not None:
+        spec = [e.message for e in status.launcher_errors if e.kind == "dispatch_spec"]
+        if status.dispatch_spec_error:
+            spec.append(status.dispatch_spec_error)
+        if spec:
+            raise ValueError(spec[0])
+        if completed.returncode != 0:
+            errors = [launcher_error_line(e) for e in status.launcher_errors]
+            errors += status.handler_errors
+            detail = "\n".join(errors) if errors else (completed.stderr or completed.stdout)[-2000:]
+            raise RuntimeError(f"omniprobe exited with code {completed.returncode}: {detail}")
     if check and completed.returncode != 0:
-        log = f"{completed.stdout}\n{completed.stderr}"
         # Omniprobe dbb53ed+ rejects a malformed -d with exit 2 and an argparse error line.
-        bad_spec = [line for line in log.splitlines() if "invalid dispatch spec" in line]
+        bad_spec = [line for line in log.splitlines() if log_patterns.INVALID_DISPATCH_SPEC in line]
         if bad_spec:
-            raise ValueError(bad_spec[0].split("error: ", 1)[-1])
+            raise ValueError(bad_spec[0].split(log_patterns.ARGPARSE_ERROR, 1)[-1])
         # Omniprobe 149cf2c+ ends configuration errors with "omniprobe: ERROR: ..." and
         # exit status 1 before the application runs; lead with those lines.
-        errors = [line for line in log.splitlines() if "omniprobe: ERROR:" in line]
+        errors = [line for line in log.splitlines() if log_patterns.OMNIPROBE_ERROR in line]
         detail = "\n".join(errors) if errors else (completed.stderr or completed.stdout)[-2000:]
         raise RuntimeError(f"omniprobe exited with code {completed.returncode}: {detail}")
-    missed = kernel_filter_missed(f"{completed.stdout}\n{completed.stderr}")
+    missed = kernel_filter_missed(log, status)
     if check and missed is not None:
         raise KernelFilterMatchedNothingError(
             kernel_filter_message(command, kernel_filter or missed[0], missed[1]), missed[1]

@@ -27,7 +27,7 @@ IntelliKit includes the following skills and their trigger conditions.
 | `metrix-profiling` | Metrix | Performance analysis, GPU metrics, bandwidth, cache hit rates |
 | `kerncap-isolate` | Kerncap | Kernel extraction, standalone reproducers, replay and edit-validate loop |
 | `linex-profiling` | Linex | Source-line profiling, stall analysis, cycle mapping |
-| `omniprobe-analysis` | Omniprobe | Which source line makes uncoalesced accesses or LDS bank conflicts; basic-block execution counts |
+| `omniprobe-memory-access` | Omniprobe | Which source line makes uncoalesced accesses or LDS bank conflicts; basic-block execution counts |
 | `nexus-trace` | Nexus | GPU execution inspection, HSA packet tracing, assembly extraction |
 | `accordo-validation` | Accordo | Kernel correctness checking, output comparison |
 
@@ -116,7 +116,7 @@ After installation, each skill gets its own folder, named after the skill:
 ├── kerncap-isolate/SKILL.md
 ├── linex-profiling/SKILL.md
 ├── nexus-trace/SKILL.md
-├── omniprobe-analysis/SKILL.md
+├── omniprobe-memory-access/SKILL.md
 └── accordo-validation/SKILL.md
 ```
 

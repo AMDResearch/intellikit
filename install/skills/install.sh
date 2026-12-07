@@ -17,7 +17,7 @@ SKILL_DIRS=(
   nexus/skills/nexus-trace
   linex/skills/linex-profiling
   kerncap/skills/kerncap-isolate
-  omniprobe/skills/omniprobe-analysis
+  omniprobe/skills/omniprobe-memory-access
 )
 DRY_RUN=false
 GLOBAL=false

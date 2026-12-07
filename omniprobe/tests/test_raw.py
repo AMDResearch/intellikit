@@ -3,6 +3,8 @@
 
 """Unit tests for run_analyzer's result object (no GPU)."""
 
+import os
+
 import pytest
 
 from omniprobe_ik import AnalyzerRun
@@ -76,7 +78,10 @@ def test_named_analyzer_keeps_the_environment(monkeypatch, tmp_path):
 
     calls, exe = _fake_omniprobe(monkeypatch, tmp_path)
     run_analyzer("Heatmap", "./app", omniprobe_path=exe)
-    assert calls[0][1] is None
+    env = calls[0][1]
+    # Only the status file is added (Omniprobe 9975ca8+ writes it; older ones ignore it).
+    assert set(env) - set(os.environ) == {"OMNIPROBE_STATUS_FILE"}
+    assert {k: v for k, v in env.items() if k != "OMNIPROBE_STATUS_FILE"} == dict(os.environ)
 
 
 def test_unusable_python_handler_is_an_error(monkeypatch, tmp_path):

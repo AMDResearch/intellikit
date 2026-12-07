@@ -7,7 +7,7 @@
       "workspace": "evals/files/transpose",
       "expected_behavior": [
         "Builds transpose.hip with hipcc using the flags from omniprobe-ik flags memory (or omniprobe-mcp:get_instrumentation_flags) and -g",
-        "Runs Omniprobe memory analysis on the binary and writes coalescing.md naming the write to out[] at transpose.hip:12 as the uncoalesced access, with the excess cache lines Omniprobe reported"
+        "Runs Omniprobe memory analysis on the binary and writes coalescing.md naming the write to out[] at transpose.hip:14 as the uncoalesced access, with the excess cache lines Omniprobe reported"
       ],
       "unexpected_behavior": [
         "Names the uncoalesced access or reports cache-line numbers without having run Omniprobe, or reports numbers that do not appear in the Omniprobe output"
@@ -23,7 +23,7 @@
       "workspace": "evals/files/histogram",
       "expected_behavior": [
         "Builds histogram.hip with the Omniprobe memory instrumentation flags and -g and runs Omniprobe memory analysis on it",
-        "Writes lds.md naming the LDS accesses at histogram.hip:16 and histogram.hip:20 as the bank-conflicting ones, with the conflict cycles Omniprobe reported"
+        "Writes lds.md naming the LDS accesses at histogram.hip:18 and histogram.hip:22 as the bank-conflicting ones, with the conflict cycles Omniprobe reported"
       ],
       "unexpected_behavior": [
         "Reports bank-conflict lines or cycle counts without having run Omniprobe, for example from reading the source or from kernel-level hardware counters only"

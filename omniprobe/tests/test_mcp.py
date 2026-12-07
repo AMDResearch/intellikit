@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
-"""Unit tests for the Omniprobe MCP server tool registration."""
+"""Unit tests for the Omniprobe MCP server: tool registration and transport selection."""
 
 import asyncio
+from unittest.mock import patch
 
+import pytest
+
+from omniprobe_ik.mcp import server as mcp_server
 from omniprobe_ik.mcp.server import mcp
 
 
@@ -38,3 +42,27 @@ class TestDiscoveryGuidance:
         description = tools["analyze_memory"].description
         assert "global_load_efficiency" in description
         assert "index array" in description
+
+
+class TestMain:
+    """main() maps the command line to the FastMCP transport."""
+
+    def test_default_is_stdio(self):
+        with patch.object(mcp_server.mcp, "run") as run, patch("sys.argv", ["omniprobe-mcp"]):
+            mcp_server.main()
+        run.assert_called_once_with(transport="stdio")
+
+    def test_http_transport_uses_defaults(self):
+        with (
+            patch.object(mcp_server.mcp, "run") as run,
+            patch("sys.argv", ["omniprobe-mcp", "--transport", "http"]),
+        ):
+            mcp_server.main()
+        run.assert_called_once_with(
+            transport="streamable-http", host="127.0.0.1", port=8000, path="/omniprobe"
+        )
+
+    def test_invalid_transport_rejected(self):
+        with patch("sys.argv", ["omniprobe-mcp", "--transport", "carrier-pigeon"]):
+            with pytest.raises(SystemExit):
+                mcp_server.main()

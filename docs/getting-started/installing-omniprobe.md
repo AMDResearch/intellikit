@@ -52,15 +52,20 @@ git checkout fb26461 && git submodule update --init --recursive
 python3 -m pip install -r omniprobe/requirements.txt
 ```
 
+Later commits work too. An Omniprobe that writes a run status (`OMNIPROBE_STATUS_FILE`) gives
+better diagnoses: IntelliKit then reads why a run reported nothing from that status instead of
+from Omniprobe's log text.
+
 ## Build and install
 
-Set `ROCM_PATH` in the environment to the ROCm you will compile your applications with, and the
+`ROCM_PATH` in the environment must name the ROCm you will compile your applications with (the
+`export` below keeps a value that is already set and otherwise uses `/opt/rocm`). Also choose the
 GPU architecture to build for (`rocminfo | grep -m1 -o 'gfx[0-9a-z]*'` prints it). Omniprobe's
 CMake reads `ROCM_PATH` from the environment: passed only as `-DROCM_PATH=...` it is ignored and
 `/opt/rocm` is used.
 
 ```bash
-export ROCM_PATH=/opt/rocm-7.2.0
+export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
 cmake -B build -DROCM_PATH=$ROCM_PATH -DCMAKE_HIP_ARCHITECTURES=gfx90a -DCMAKE_INSTALL_PREFIX=$HOME/.local/omniprobe
 cmake --build build -j16
 cmake --install build

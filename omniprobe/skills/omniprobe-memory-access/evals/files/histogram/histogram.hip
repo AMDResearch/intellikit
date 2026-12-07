@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // Per-block histogram in LDS. Each wave keeps its own copy of the bins,
 // laid out so that a wave's copies are 32 floats apart.
 #include <hip/hip_runtime.h>
