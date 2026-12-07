@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import log_patterns
+
 logger = logging.getLogger(__name__)
 
 
@@ -383,9 +385,6 @@ def check_installation(omniprobe_path: Optional[str] = None) -> dict:
     return report
 
 
-_NO_ALTERNATIVE = re.compile(r"No instrumented alternative found for (.+?)\s*$", re.MULTILINE)
-
-
 def parse_uninstrumented_kernels(log: str) -> list[str]:
     """Kernels Omniprobe reported as dispatched without an instrumented clone.
 
@@ -394,7 +393,7 @@ def parse_uninstrumented_kernels(log: str) -> list[str]:
     duplicates are dropped.
     """
     seen: list[str] = []
-    for name in _NO_ALTERNATIVE.findall(log):
+    for name in log_patterns.NO_ALTERNATIVE.findall(log):
         name = name.strip()
         if name.startswith("__amd_rocclr_") or name in seen:
             continue
@@ -478,11 +477,6 @@ def _warn_uninstrumented(kernels: Optional[list[str]]) -> None:
         logger.warning(message)
 
 
-_MISSING_TOOL = re.compile(
-    r"^sh: (?:line \d+: )?(\S+): (?:No such file or directory|command not found)", re.M
-)
-
-
 def environment_problem(log: Optional[str]) -> Optional[str]:
     """Why Omniprobe's own environment, not the build, kept it from reporting, or None.
 
@@ -498,9 +492,7 @@ def environment_problem(log: Optional[str]) -> Optional[str]:
         return None
     rocm = os.environ.get("ROCM_PATH")
     where = f"ROCM_PATH is {rocm!r}" if rocm else "ROCM_PATH is not set, so /opt/rocm is assumed"
-    if "no ROCm installation with llvm/bin/llvm-objdump found" in log or (
-        "kernelDB could not read" in log
-    ):
+    if log_patterns.NO_ROCM_WITH_OBJDUMP in log or log_patterns.KERNELDB_UNREADABLE in log:
         # Omniprobe 149cf2c+ finds its ROCm itself and says so when it cannot.
         return (
             f"Omniprobe could not find a ROCm installation with llvm-objdump ({where}), so it "
@@ -508,29 +500,21 @@ def environment_problem(log: Optional[str]) -> Optional[str]:
             "built against (e.g. /opt/rocm-<version>) in the shell, or in the MCP server's "
             "'env' configuration, and rerun."
         )
-    missing = _MISSING_TOOL.search(log)
-    if missing or "[hsaInterceptor] Command failed" in log:
+    missing = log_patterns.MISSING_TOOL.search(log)
+    if missing or log_patterns.HELPER_COMMAND_FAILED in log:
         what = f"could not run {missing.group(1)}" if missing else "had a helper command fail"
         return (
             f"Omniprobe {what} ({where}). Set ROCM_PATH to the ROCm installation Omniprobe was "
             "built against (e.g. /opt/rocm-<version>) in the shell, or in the MCP server's "
             "'env' configuration, and rerun."
         )
-    if "HSA intercept registered" not in log and "instrumented alternative" not in log:
+    if log_patterns.INTERCEPT_REGISTERED not in log and log_patterns.ANY_ALTERNATIVE not in log:
         return (
             "Omniprobe's interceptor did not load, so no dispatch was observed. Check the "
             f"environment Omniprobe runs in ({where}; PATH, LD_LIBRARY_PATH, and in an MCP setup "
             "the server's 'env' configuration)."
         )
     return None
-
-
-_FILTER_MISSED = re.compile(
-    r"no dispatched kernel matched the kernel filter -k '(?P<filter>.*?)', so none ran "
-    r"instrumented\..*?dispatched were:\n(?P<names>(?:  .*\n?)*)",
-    re.S,
-)
-_CANDIDATE = re.compile(r"^  (.+?)(?: \(\d+ dispatch(?:es)?\))?$")
 
 
 def kernel_filter_missed(log: Optional[str]) -> Optional[tuple[str, list[str]]]:
@@ -541,12 +525,12 @@ def kernel_filter_missed(log: Optional[str]) -> Optional[tuple[str, list[str]]]:
     """
     if not log:
         return None
-    match = _FILTER_MISSED.search(log)
+    match = log_patterns.FILTER_MISSED.search(log)
     if not match:
         return None
     names = []
     for line in match.group("names").splitlines():
-        candidate = _CANDIDATE.match(line)
+        candidate = log_patterns.FILTER_CANDIDATE.match(line)
         if candidate and not candidate.group(1).startswith("... and "):
             names.append(candidate.group(1))
     return match.group("filter"), names
@@ -566,11 +550,6 @@ def kernel_filter_message(command: str, kernel_filter: str, dispatched: list[str
     )
 
 
-_OMNIPROBE_MESSAGE = re.compile(r"omniprobe: (?:WARNING|ERROR): .*(?:\n  .*)*")
-_INSTRUMENTED = re.compile(r"^Found instrumented alternative for (.+?)\s*$", re.M)
-_EXCLUDED = re.compile(r"^Kernel filter excluded (.+?); running uninstrumented\s*$", re.M)
-
-
 def omniprobe_messages(log: Optional[str]) -> list[str]:
     """Omniprobe's own ``omniprobe: WARNING:`` / ``omniprobe: ERROR:`` messages in a run's log.
 
@@ -581,7 +560,7 @@ def omniprobe_messages(log: Optional[str]) -> list[str]:
     if not log:
         return []
     seen: list[str] = []
-    for match in _OMNIPROBE_MESSAGE.finditer(log):
+    for match in log_patterns.OMNIPROBE_MESSAGE.finditer(log):
         text = match.group(0).rstrip()
         if text not in seen:
             seen.append(text)
@@ -613,7 +592,7 @@ def _no_data_message(
     env_problem = environment_problem(log)
     if env_problem:
         lines = [f"Omniprobe reported no results for {command!r}: {env_problem}"]
-        if log and "Found instrumented alternative" in log:
+        if log and log_patterns.FOUND_ALTERNATIVE in log:
             lines.append(
                 "The application is instrumented (Omniprobe found its instrumented kernels); "
                 "do not rebuild it."

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Optional
 
+from . import log_patterns
 from .api import (
     _NOT_INSTALLED,
     omniprobe_messages,
@@ -171,19 +172,19 @@ def run_analyzer(
         # Omniprobe 13ca707 fell back to its default handler (exit 0) when the module was
         # unusable; 5b34ae3 and later exit 1, which the check below reports.
         failed = [
-            line for line in completed.stderr.splitlines() if "no Python handler installed" in line
+            line for line in completed.stderr.splitlines() if log_patterns.NO_PYTHON_HANDLER in line
         ]
         if failed and check:
             raise RuntimeError(f"Python handler not used: {failed[0]}")
     if check and completed.returncode != 0:
         log = f"{completed.stdout}\n{completed.stderr}"
         # Omniprobe dbb53ed+ rejects a malformed -d with exit 2 and an argparse error line.
-        bad_spec = [line for line in log.splitlines() if "invalid dispatch spec" in line]
+        bad_spec = [line for line in log.splitlines() if log_patterns.INVALID_DISPATCH_SPEC in line]
         if bad_spec:
-            raise ValueError(bad_spec[0].split("error: ", 1)[-1])
+            raise ValueError(bad_spec[0].split(log_patterns.ARGPARSE_ERROR, 1)[-1])
         # Omniprobe 149cf2c+ ends configuration errors with "omniprobe: ERROR: ..." and
         # exit status 1 before the application runs; lead with those lines.
-        errors = [line for line in log.splitlines() if "omniprobe: ERROR:" in line]
+        errors = [line for line in log.splitlines() if log_patterns.OMNIPROBE_ERROR in line]
         detail = "\n".join(errors) if errors else (completed.stderr or completed.stdout)[-2000:]
         raise RuntimeError(f"omniprobe exited with code {completed.returncode}: {detail}")
     missed = kernel_filter_missed(f"{completed.stdout}\n{completed.stderr}")
