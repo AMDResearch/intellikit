@@ -8,6 +8,8 @@ This package wraps [Omniprobe](https://github.com/AMDResearch/omniprobe)'s Pytho
 
 Omniprobe must be **installed separately**. This package does not bundle or build Omniprobe — it drives an existing installation. To build and install Omniprobe, see [Install Omniprobe](../docs/getting-started/installing-omniprobe.md); `omniprobe-ik check` reports whether it is usable from your environment.
 
+Omniprobe instruments HIP kernels on AMD CDNA GPUs. This package has been tested on gfx90a (MI210) and gfx950 (MI350 series), not yet on gfx942 (MI300). Triton kernels need Omniprobe's own Triton setup, and this package is not tested with Triton. For Omniprobe's own requirements and supported architectures, see its [README](https://github.com/AMDResearch/omniprobe/blob/main/README.md).
+
 1. **Omniprobe on `PATH`** — `<prefix>/omniprobe/bin` of the install. The instrumentation plugins and Omniprobe's Python API are found from the `omniprobe` executable there; `PYTHONPATH` is not needed.
 2. **`rocminfo` on `PATH`** (or `$ROCM_PATH/bin`), to detect the GPU architecture
 3. **ROCm 7.0+** and a supported AMD GPU
