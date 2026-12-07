@@ -20,6 +20,7 @@ from .conftest import (
     skip_no_hipcc,
     skip_no_omniprobe,
     skip_no_upstream_api,
+    skip_unless_128b_cache_lines,
 )
 
 pytestmark = [skip_no_omniprobe, skip_no_upstream_api, skip_no_gpu, skip_no_hipcc]
@@ -78,6 +79,7 @@ def _build_two_tus(tmp_path_factory, name, rdc):
     return binary, result
 
 
+@skip_unless_128b_cache_lines
 def test_non_rdc_multi_file_build_matches_every_kernel(probe, tmp_path_factory):
     binary, build = _build_two_tus(tmp_path_factory, "two_tu", rdc=False)
     assert build.returncode == 0, build.stderr[-2000:]
@@ -96,6 +98,7 @@ def test_non_rdc_multi_file_build_matches_every_kernel(probe, tmp_path_factory):
     assert excess("other_tu_kernel") == 16 * 30
 
 
+@skip_unless_128b_cache_lines
 def test_rdc_multi_file_build_matches_every_kernel(probe, tmp_path_factory):
     """With -fgpu-rdc, two translation units link and every kernel is measured exactly."""
     binary, build = _build_two_tus(tmp_path_factory, "two_tu_rdc", rdc=True)
@@ -143,6 +146,7 @@ def test_partially_instrumented_build_names_the_missing_kernel(probe, tmp_path_f
     assert warnings and "other_tu_kernel" in warnings[0]
 
 
+@skip_unless_128b_cache_lines
 def test_O0_build_is_analyzed(probe, tmp_path_factory):
     """Omniprobe e807927+ classifies -O0's flat accesses at run time: same finding as -O2."""
     from omniprobe_ik import instrumentation_flags, summarize_memory

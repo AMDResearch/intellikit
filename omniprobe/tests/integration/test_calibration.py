@@ -29,6 +29,7 @@ from .conftest import (
     skip_no_hipcc,
     skip_no_omniprobe,
     skip_no_upstream_api,
+    skip_unless_128b_cache_lines,
 )
 
 pytestmark = [skip_no_omniprobe, skip_no_upstream_api, skip_no_gpu, skip_no_hipcc]
@@ -164,6 +165,7 @@ def _totals(kernel, line, space, access_type):
     )
 
 
+@skip_unless_128b_cache_lines
 @pytest.mark.parametrize("stride", STRIDES)
 def test_global_excess_cache_lines(calibration, stride):
     kernel = _kernel(calibration, f"void gstride<{stride}>")
@@ -190,6 +192,7 @@ def test_lds_location_is_one_entry(calibration, stride):
     assert len([a for a in entries if a.access_type == "read"]) == 1, entries
 
 
+@skip_unless_128b_cache_lines
 def test_pointers_in_a_by_value_struct_are_seen(calibration):
     kernel = _kernel(calibration, "via_struct")
     excess, _, executions = _totals(kernel, _line_of("CAL_STRUCT"), "global", "read")
@@ -207,6 +210,7 @@ def test_indirect_gather_is_seen(calibration):
     assert max(a.excess_cache_lines for a in reads) > 0
 
 
+@skip_unless_128b_cache_lines
 def test_pointer_loaded_from_memory_is_seen(calibration):
     """Omniprobe e807927+ classifies flat accesses per wave at run time: a pointer loaded
     from device memory is analyzed as global (in[i * 16]: 30 excess lines per execution)."""
