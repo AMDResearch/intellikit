@@ -79,7 +79,7 @@ def test_named_analyzer_keeps_the_environment(monkeypatch, tmp_path):
     calls, exe = _fake_omniprobe(monkeypatch, tmp_path)
     run_analyzer("Heatmap", "./app", omniprobe_path=exe)
     env = calls[0][1]
-    # Only the status file is added (Omniprobe a341f3e+ writes it; older ones ignore it).
+    # Only the status file is added (Omniprobe 9975ca8+ writes it; older ones ignore it).
     assert set(env) - set(os.environ) == {"OMNIPROBE_STATUS_FILE"}
     assert {k: v for k, v in env.items() if k != "OMNIPROBE_STATUS_FILE"} == dict(os.environ)
 

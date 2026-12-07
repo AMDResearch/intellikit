@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
-"""Diagnoses from Omniprobe's structured run status (Omniprobe a341f3e+), no GPU.
+"""Diagnoses from Omniprobe's structured run status (Omniprobe 9975ca8+), no GPU.
 
 With a run status whose ``channel`` is set, no Omniprobe log text may be matched:
 every pattern in log_patterns is replaced by one that fails when used. The one
@@ -269,3 +269,29 @@ def test_raw_without_channel_uses_the_log(monkeypatch, tmp_path):
     run = raw.run_analyzer("Heatmap", "./app", omniprobe_path=exe)
     assert run.status is None
     assert run.uninstrumented_kernels == ["from_log(int*) [clone .kd]"]
+
+
+@pytest.mark.parametrize(
+    "kind, message, shown",
+    [
+        ("usage", "unrecognized arguments: --bogus", "omniprobe: error: unrecognized arguments"),
+        ("config", "cannot read analyzer config x.json", "omniprobe: ERROR: cannot read analyzer"),
+    ],
+)
+def test_usage_and_config_errors_are_reported_not_diagnosed_as_environment(
+    monkeypatch, tmp_path, no_log_matching, kind, message, shown
+):
+    """Omniprobe 9975ca8's ``usage`` and ``config`` kinds lead the message; no ROCm advice."""
+    status = RunStatus(interceptor_loaded=False, launcher_errors=[LauncherError(kind, message)])
+    assert api.environment_problem(None, status) is not None  # interceptor never loaded...
+    error = OmniprobeRunError("omniprobe exited with code 2", 2, status)
+    with pytest.raises(OmniprobeRunError) as err:
+        _probe(monkeypatch, error=error).analyze_memory("./app")
+    text = str(err.value)
+    assert shown in text and "ROCM_PATH" not in text and "interceptor" not in text  # ...not said
+
+    _, exe = _raw_run(monkeypatch, tmp_path, status, returncode=2)
+    with pytest.raises(RuntimeError) as err:
+        raw.run_analyzer("Heatmap", "./app", omniprobe_path=exe)
+    text = str(err.value)
+    assert shown in text and "ROCM_PATH" not in text and not isinstance(err.value, ValueError)

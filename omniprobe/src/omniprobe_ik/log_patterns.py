@@ -3,7 +3,7 @@
 
 """Every piece of Omniprobe's log text this package recognizes, in one place.
 
-Omniprobe a341f3e and later report why a run produced what it did (an
+Omniprobe 9975ca8 and later report why a run produced what it did (an
 uninstrumented kernel, a kernel filter that matched nothing, a missing ROCm tool,
 an interceptor that never loaded) as a structured run status, and this package
 reads it from there (see "Run status" in api.py). For older Omniprobe it falls

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 
-"""Diagnoses from Omniprobe's run status on real runs (Omniprobe a341f3e+).
+"""Diagnoses from Omniprobe's run status on real runs (Omniprobe 9975ca8+).
 
 Each test runs with every Omniprobe log pattern disabled (``no_log_matching``) except
 the WARNING/ERROR pass-through, so a pass shows the diagnosis came from the status.
@@ -28,7 +28,7 @@ def needs_status(strided_binary):
 
     run = run_analyzer("MemoryAnalysis", str(strided_binary))
     if run.status is None:
-        pytest.skip("this Omniprobe does not write a run status (Omniprobe a341f3e+)")
+        pytest.skip("this Omniprobe does not write a run status (Omniprobe 9975ca8+)")
     return run
 
 

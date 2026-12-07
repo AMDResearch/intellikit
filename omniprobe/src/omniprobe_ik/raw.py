@@ -32,6 +32,7 @@ from .api import (
     has_status_channel,
     kernel_filter_message,
     kernel_filter_missed,
+    launcher_error_line,
     parse_uninstrumented_kernels,
     run_status_type,
 )
@@ -61,7 +62,7 @@ class AnalyzerRun:
     # Omniprobe's own "omniprobe: WARNING/ERROR:" messages, verbatim.
     omniprobe_messages: list[str] = field(default_factory=list)
     # The run's status (Omniprobe's RunStatus, from OMNIPROBE_STATUS_FILE; Omniprobe
-    # a341f3e+). None when the Omniprobe that ran does not write one: the diagnoses
+    # 9975ca8+). None when the Omniprobe that ran does not write one: the diagnoses
     # then come from the log.
     status: Optional[object] = None
 
@@ -207,7 +208,7 @@ def run_analyzer(
         if spec:
             raise ValueError(spec[0])
         if completed.returncode != 0:
-            errors = [f"omniprobe: ERROR: {e.message}" for e in status.launcher_errors]
+            errors = [launcher_error_line(e) for e in status.launcher_errors]
             errors += status.handler_errors
             detail = "\n".join(errors) if errors else (completed.stderr or completed.stdout)[-2000:]
             raise RuntimeError(f"omniprobe exited with code {completed.returncode}: {detail}")

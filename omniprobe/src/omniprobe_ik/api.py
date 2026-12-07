@@ -426,7 +426,7 @@ class _CapturingSubprocess:
 def _uninstrumented(upstream_result, log: Optional[str], status=None) -> Optional[list[str]]:
     """Uninstrumented kernel names: from the run status, else upstream's list and the log, merged.
 
-    With a run status (Omniprobe a341f3e+) its records are the answer: each is one
+    With a run status (Omniprobe 9975ca8+) its records are the answer: each is one
     atomic write, so none is lost. Otherwise:
 
     Upstream parses the summary Omniprobe prints at exit, but other Omniprobe threads
@@ -468,7 +468,7 @@ def _call_capturing_log(func, **kwargs):
 # Run status: Omniprobe's structured diagnostics, with its log as the fallback
 # ---------------------------------------------------------------------------
 #
-# Omniprobe a341f3e and later write a status file (Omniprobe's docs/run-status.md):
+# Omniprobe 9975ca8 and later write a status file (Omniprobe's docs/run-status.md):
 # every upstream result has ``status`` (a ``RunStatus``) and a failed run raises
 # ``OmniprobeRunError`` carrying it. Where the status has ``channel`` set, every
 # diagnosis below is read from it and no log text is matched. Older Omniprobe has no
@@ -507,6 +507,13 @@ def _status_kernel_filter_missed(status) -> Optional[tuple[str, list[str]]]:
     return None
 
 
+def launcher_error_line(error) -> str:
+    """A launcher error as Omniprobe printed it (``usage`` errors are argparse's)."""
+    if error.kind == "usage":
+        return f"omniprobe: error: {error.message}"
+    return f"omniprobe: ERROR: {error.message}"
+
+
 def _run_error(err: RuntimeError, status) -> Exception:
     """The exception for an omniprobe run that exited non-zero, from its run status.
 
@@ -519,7 +526,7 @@ def _run_error(err: RuntimeError, status) -> Exception:
         spec.append(status.dispatch_spec_error)
     if spec:
         return ValueError(spec[0])
-    lines = [f"omniprobe: ERROR: {e.message}" for e in status.launcher_errors]
+    lines = [launcher_error_line(e) for e in status.launcher_errors]
     lines += status.handler_errors
     if not lines:
         return err
@@ -573,7 +580,7 @@ def _warn_uninstrumented(kernels: Optional[list[str]]) -> None:
 def environment_problem(log: Optional[str], status=None) -> Optional[str]:
     """Why Omniprobe's own environment, not the build, kept it from reporting, or None.
 
-    With a run status (Omniprobe a341f3e+): a ``no_rocm`` launcher error, a kernelDB
+    With a run status (Omniprobe 9975ca8+): a ``no_rocm`` launcher error, a kernelDB
     failure whose llvm-objdump does not exist, or an interceptor that never loaded.
     Otherwise, from the log:
 
@@ -632,7 +639,7 @@ def environment_problem(log: Optional[str], status=None) -> Optional[str]:
 def kernel_filter_missed(log: Optional[str], status=None) -> Optional[tuple[str, list[str]]]:
     """(filter, dispatched kernel names) if Omniprobe said the filter matched nothing, else None.
 
-    With a run status (Omniprobe a341f3e+): ``kernel_filter`` set, no dispatch matched
+    With a run status (Omniprobe 9975ca8+): ``kernel_filter`` set, no dispatch matched
     and some were excluded; the names are the excluded kernels. Otherwise from the
     log: Omniprobe b71927b and later print this at exit when instrumented kernels ran
     but the ``-k`` filter excluded every one of them.
