@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // Naive matrix transpose: the read of in[] is coalesced, the write of out[] is not.
 #include <hip/hip_runtime.h>
 #include <cstdio>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // A bespoke Omniprobe message handler: counts, per kernel dispatch, the address
 // messages (one per wave execution of an instrumented memory instruction) by
 // memory space and access kind, the lanes that took part, and the executions

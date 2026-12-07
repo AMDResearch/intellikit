@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 #include <hip/hip_runtime.h>
 
 // Row-major traversal by column: each lane walks a different row, so adjacent
