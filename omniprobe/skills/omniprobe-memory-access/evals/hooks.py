@@ -39,8 +39,9 @@ GIT_SOURCE = "git+https://github.com/AMDResearch/intellikit.git#subdirectory=omn
 PROBE = "import omniprobe_ik"
 
 OMNIPROBE_REPO = "https://github.com/AMDResearch/omniprobe.git"
-# The commit docs/getting-started/installing-omniprobe.md names.
-OMNIPROBE_COMMIT = "fb26461"
+# The Omniprobe built when none is on PATH: the newest this package is tested with, which
+# writes the run status. The documented minimum stays fb26461 (installing-omniprobe.md).
+OMNIPROBE_COMMIT = "a341f3e"
 # What Omniprobe's launcher imports (its requirements.txt), for an omniprobe reused from PATH.
 LAUNCHER_REQUIREMENTS = ["pyfiglet"]
 

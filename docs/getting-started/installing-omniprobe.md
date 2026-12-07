@@ -52,6 +52,10 @@ git checkout fb26461 && git submodule update --init --recursive
 python3 -m pip install -r omniprobe/requirements.txt
 ```
 
+Later commits work too. An Omniprobe that writes a run status (`OMNIPROBE_STATUS_FILE`) gives
+better diagnoses: IntelliKit then reads why a run reported nothing from that status instead of
+from Omniprobe's log text.
+
 ## Build and install
 
 `ROCM_PATH` in the environment must name the ROCm you will compile your applications with (the
