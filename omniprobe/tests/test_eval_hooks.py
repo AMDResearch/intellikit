@@ -43,7 +43,7 @@ def test_reused_omniprobe_gets_its_launcher_requirements(monkeypatch, tmp_path):
     assert any("pyfiglet" in c for c in pip_installs), pip_installs
 
 
-def _build_calls(monkeypatch, tmp_path, on_path, missing_header=None):
+def _build_calls(monkeypatch, tmp_path, on_path, missing_header=None, rocm_path="/opt/rocm"):
     """Run setup_session with omniprobe missing and only `on_path` tools found;
     return the commands it ran and the environment each got (nothing is executed).
 
@@ -66,7 +66,7 @@ def _build_calls(monkeypatch, tmp_path, on_path, missing_header=None):
     tools = {"python3": "/usr/bin/python3", **{t: f"/sys/{t}" for t in on_path}}
     monkeypatch.setattr(hooks.shutil, "which", tools.get)
     monkeypatch.setenv("PATH", "/usr/bin")
-    monkeypatch.setenv("ROCM_PATH", "/opt/rocm")
+    monkeypatch.setenv("ROCM_PATH", rocm_path)
     for name in ("VIRTUAL_ENV", "CMAKE_INCLUDE_PATH", "CPATH", "LIBRARY_PATH", "LD_LIBRARY_PATH"):
         monkeypatch.delenv(name, raising=False)
 
@@ -97,6 +97,20 @@ def test_build_uses_cmake_from_path(monkeypatch, tmp_path):
     assert all(c[0] == "/sys/cmake" for c in cmake_calls), cmake_calls
     assert not any("-G" in c for c in cmake_calls), cmake_calls
     assert not any(c[0] == str(venv_bin / "pip") and "cmake" in c for c in calls), calls
+
+
+def test_build_pins_omniprobe_hsa_lookup_to_rocm_path(monkeypatch, tmp_path):
+    """Omniprobe's env.cmake finds hsa.h and libhsakmt.a by default search and
+    takes ROCM_ROOT_DIR from the latter, so on a runner whose /opt/rocm is a
+    different ROCm than the compiler's (the amd/skills MI300X runner) it mixed
+    one ROCm's HIP headers with the other's compiler. The hook names them in
+    ROCM_PATH."""
+    rocm = "/opt/rocm-7.0.2/core-7.14"
+    calls, _, _ = _build_calls(monkeypatch, tmp_path, ["cmake", "make"], rocm_path=rocm)
+    configure = _cmake_calls(calls)[0]
+    assert f"-DHSA_RUNTIME_INC={rocm}/include/hsa/hsa.h" in configure, configure
+    assert f"-DHSA_RUNTIME_LIB={rocm}/lib/libhsa-runtime64.so" in configure, configure
+    assert f"-DHSA_KMT_LIB={rocm}/lib/libhsakmt.a" in configure, configure
 
 
 def test_build_installs_cmake_into_venv_when_missing(monkeypatch, tmp_path):
