@@ -247,6 +247,13 @@ def _build_omniprobe(cache_dir: str, venv_dir: Path) -> Path:
             str(build),
             *generator,
             f"-DROCM_PATH={rocm}",
+            # Omniprobe's env.cmake finds these by default search, not ROCM_PATH, and
+            # takes ROCM_ROOT_DIR from libhsakmt.a's location. Where /opt/rocm is another
+            # ROCm than hipcc's, that compiled its HIP headers under -Werror and failed.
+            # libhsakmt.a is only used for its directory, so it need not exist.
+            f"-DHSA_RUNTIME_INC={rocm / 'include' / 'hsa' / 'hsa.h'}",
+            f"-DHSA_RUNTIME_LIB={rocm / 'lib' / 'libhsa-runtime64.so'}",
+            f"-DHSA_KMT_LIB={rocm / 'lib' / 'libhsakmt.a'}",
             f"-DCMAKE_HIP_ARCHITECTURES={_gpu_arch(rocm)}",
             f"-DCMAKE_INSTALL_PREFIX={root / 'install'}",
         ],
