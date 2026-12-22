@@ -48,6 +48,7 @@ METRIC_PROFILES = {
             # LDS
             "memory.lds_bank_conflicts",
             "memory.lds_bank_conflict_percent",
+            "memory.lds_bandwidth",
             # Note: memory.lds_utilization requires kernel metadata, not hardware counters
             # Atomic operations
             "memory.atomic_latency",
@@ -90,6 +91,8 @@ METRIC_PROFILES = {
             "compute.hbm_arithmetic_intensity",
             "compute.l2_arithmetic_intensity",
             "compute.l1_arithmetic_intensity",
+            "compute.wmma_utilization",
+            "compute.wmma_insts",
         ],
         "estimated_passes": 3,
         "focus": "compute_performance",

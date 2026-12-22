@@ -30,6 +30,18 @@ COMPUTE_THROUGHPUT_METRICS = {
         "unit": "GFLOP/s",
         "category": MetricCategory.COMPUTE,
     },
+    "compute.wmma_utilization": {
+        "name": "WMMA Utilization",
+        "description": "Percentage of active GPU cycles that matrix (WMMA) pipelines are executing",
+        "unit": "Percent",
+        "category": MetricCategory.COMPUTE,
+    },
+    "compute.wmma_insts": {
+        "name": "WMMA Instructions",
+        "description": "Total matrix (WMMA) instructions issued across all SIMDs",
+        "unit": "Count",
+        "category": MetricCategory.COMPUTE,
+    },
 }
 
 # ═══════════════════════════════════════════════════════════════════

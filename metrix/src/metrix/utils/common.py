@@ -7,7 +7,17 @@ backend modules and be passed into these helpers.
 """
 
 from collections import defaultdict
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
+
+
+def _conflicts_with_pass(
+    counter: str,
+    current_pass: Sequence[str],
+    conflict_map: Dict[str, set[str]],
+) -> bool:
+    """Return True if counter shares a mutually exclusive group with current_pass."""
+    peers = conflict_map.get(counter)
+    return bool(peers and any(existing in peers for existing in current_pass))
 
 
 def split_counters_into_passes(
@@ -15,6 +25,7 @@ def split_counters_into_passes(
     *,
     block_limits: Optional[Dict[str, int]] = None,
     get_counter_block: Optional[Callable[[str], str]] = None,
+    mutually_exclusive: Optional[Sequence[Sequence[str]]] = None,
     max_per_pass: int = 6,
     default_block_limit: int = 4,
     logger=None,
@@ -23,8 +34,8 @@ def split_counters_into_passes(
     Split counters into multiple profiling passes based on per-block limits.
 
     This is a generic bin-packing helper used by architecture-specific
-    backends. Hardware-specific information (block names and limits) must
-    be provided by the caller.
+    backends. Hardware-specific information (block names, limits, and
+    mutually exclusive counter pairs) must be provided by the caller.
 
     Args:
         counters:
@@ -35,6 +46,10 @@ def split_counters_into_passes(
         get_counter_block:
             Optional function mapping counter_name -> block_name.
             Required when `block_limits` is provided.
+        mutually_exclusive:
+            Optional sequence of counter groups whose members cannot be
+            collected together in a single profiling pass (for example,
+            duplicate raw-event aliases in rocprofiler-sdk config.yaml).
         max_per_pass:
             Maximum counters per pass for the simple chunking fallback.
         default_block_limit:
@@ -50,14 +65,34 @@ def split_counters_into_passes(
     if not counters:
         return [[]]
 
+    conflict_map: Dict[str, set[str]] = defaultdict(set)
+    for group in mutually_exclusive or ():
+        members = set(group)
+        for member in members:
+            conflict_map[member].update(members - {member})
+
     # If no block limits defined, fall back to simple chunking
     if not block_limits:
-        if len(counters) <= max_per_pass:
+        if len(counters) <= max_per_pass and not any(
+            _conflicts_with_pass(counter, counters[:idx], conflict_map)
+            for idx, counter in enumerate(counters)
+        ):
             return [counters]
 
         passes: List[List[str]] = []
-        for i in range(0, len(counters), max_per_pass):
-            passes.append(counters[i : i + max_per_pass])
+        pending = list(counters)
+        while pending:
+            current_pass: List[str] = []
+            deferred: List[str] = []
+            for counter in pending:
+                if len(current_pass) < max_per_pass and not _conflicts_with_pass(
+                    counter, current_pass, conflict_map
+                ):
+                    current_pass.append(counter)
+                else:
+                    deferred.append(counter)
+            passes.append(current_pass)
+            pending = deferred
 
         if logger is not None:
             logger.info(f"Splitting {len(counters)} counters into {len(passes)} simple passes")
@@ -76,14 +111,14 @@ def split_counters_into_passes(
         logger.debug(f"Counters by block: {dict(counters_by_block)}")
 
     # Greedy bin-packing algorithm:
-    # For each pass, take as many counters from each block as the limit allows
-    passes: List[List[str]] = []
+    # For each pass, take as many non-conflicting counters from each block as the limit allows.
+    passes = []
     remaining: Dict[str, List[str]] = {
         block: list(cntrs) for block, cntrs in counters_by_block.items()
     }
 
     while any(remaining.values()):
-        current_pass: List[str] = []
+        current_pass = []
         pass_block_count: Dict[str, int] = defaultdict(int)
 
         # Try to add counters from each block to current pass
@@ -105,13 +140,19 @@ def split_counters_into_passes(
             # Limit to not exceed max_per_pass for the entire pass
             available_slots = min(available_slots, max_per_pass - len(current_pass))
 
-            # Add as many counters from this block as possible
-            to_add = block_counters[:available_slots]
-            current_pass.extend(to_add)
-            pass_block_count[block_name] += len(to_add)
+            added: List[str] = []
+            deferred = []
+            for counter in block_counters:
+                if len(added) < available_slots and not _conflicts_with_pass(
+                    counter, current_pass, conflict_map
+                ):
+                    current_pass.append(counter)
+                    added.append(counter)
+                else:
+                    deferred.append(counter)
 
-            # Update remaining counters for this block
-            remaining[block_name] = block_counters[available_slots:]
+            pass_block_count[block_name] += len(added)
+            remaining[block_name] = deferred
 
         if current_pass:
             passes.append(current_pass)

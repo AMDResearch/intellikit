@@ -26,14 +26,12 @@
 #     TCC_EA_RDREQ_sum — total read requests (aggregate of EA0+EA1 ports)
 #     TCC_EA_RDREQ_32B_sum — 32-byte read requests
 #     Remaining reads are 64B: (RDREQ - RDREQ_32B)
-#   gfx1201 (RDNA4): The installed SDK additionally advertises a 256B read bucket.
-#     This bucket is absent from the exporter reference file but is hardware-validated
-#     by a 512 MiB streaming-read probe, so gfx1201 read bandwidth uses 32B/64B/128B/256B reads.
-#     Utilization and total bytes use the same read buckets plus aggregate writes.
-#     The five L2 counters are split across hardware-compatible passes (four per pass),
-#     requiring a repeatable workload with matching dispatch populations.
-#     GL2C_EA_WRREQ counts 256B write-request units for cached streaming stores.
-#     Mixed and atomic write traffic remains an estimate because no reliable size buckets are exposed.
+#   gfx1201 (RDNA4): Uses hardware-validated 32B/64B/128B/256B read and write buckets at the
+#     L2-to-memory interface (write-size buckets GL2C_EA_WRREQ_{64B,128B,256B}_sum added in
+#     ROCm/rocm-systems#18351; residual WRREQ - 256B - 128B - 64B is attributed to 32B).
+#     Utilization and total bytes use all eight GL2C counters split across two hardware-compatible
+#     passes (four per pass, with all four write counters co-located in one pass), requiring a
+#     repeatable workload with matching dispatch populations.
 #   gfx1100 (RDNA3): the counters need the profile_standard perf level, and the L2 metrics are
 #     unsupported because GL2C_HIT and GL2C_MISS do not count one event per request.
 #
@@ -63,6 +61,32 @@ rocprofiler-sdk:
       definitions:
         - expression: (GRBM_GUI_ACTIVE / GRBM_COUNT) * 100
           architectures: [gfx1201, gfx1030, gfx1100, gfx1150, gfx1151]
+
+    # --- Compute: WMMA matrix pipeline (RDNA4, ROCm/rocm-systems#18351) ---
+    # DeviceSpecs.num_cu reports hipDeviceProp_t::multiProcessorCount (WGP count on RDNA4:
+    # 32 WGPs on R9700/RX 9070 XT), and each WGP contains 4 SIMD32 units (NUM_CU * 4 total SIMDs).
+
+    - name: compute.wmma_utilization
+      unit: Percent
+      definitions:
+        - expression: >-
+            100 * SQ_INST_CYCLES_VALU_WMMA_sum / (NUM_CU * 4) / GRBM_GUI_ACTIVE
+            if (GRBM_GUI_ACTIVE > 0 and NUM_CU > 0) else 0.0
+          architectures: [gfx1201]
+          aggregation: correlated
+          description: >-
+            Percentage of active GPU cycles that matrix (WMMA) SIMD pipelines are
+            executing instructions, normalized by total SIMD count (4 SIMDs per WGP).
+            Requires rocprofiler-sdk gfx1201 counters from ROCm/rocm-systems#18351.
+
+    - name: compute.wmma_insts
+      unit: Count
+      definitions:
+        - expression: SQ_INSTS_VEC32_VALU_WMMA_sum
+          architectures: [gfx1201]
+          description: >-
+            Total wave32 matrix (WMMA) instructions issued across all SIMDs.
+            Requires rocprofiler-sdk gfx1201 counters from ROCm/rocm-systems#18351.
 
     # --- rocprofiler-sdk built-in derived counters (gfx1201) ---
     # Passthrough — no expression needed; the SDK computes these internally.
@@ -347,6 +371,20 @@ rocprofiler-sdk:
         - expression: 100 * SQC_LDS_BANK_CONFLICT / SQC_LDS_IDX_ACTIVE
           architectures: [gfx1201, gfx1100]
 
+    - name: memory.lds_bandwidth
+      unit: GB/s
+      definitions:
+        - expression: >-
+            (SQC_LDS_LOAD_DWORDS_sum + SQC_LDS_STORE_DWORDS_sum + SQC_LDS_ATOMIC_DWORDS_sum) * 4
+            * GRBM_COUNT / GRBM_GUI_ACTIVE / DURATION_US / 1e3
+            if (DURATION_US > 0 and GRBM_GUI_ACTIVE > 0) else 0.0
+          architectures: [gfx1201]
+          aggregation: correlated
+          description: >-
+            Achieved shared-memory (LDS) bandwidth computed from load, store, and
+            atomic 32-bit dword transfers over active GPU time. Requires
+            rocprofiler-sdk gfx1201 counters from ROCm/rocm-systems#18351.
+
     # --- HBM/VRAM read bandwidth ---
     # Total bytes read from HBM (CDNA) or VRAM (RDNA) / kernel active time.
     # gfx942/gfx950: 3 request sizes — 128B (TCC_BUBBLE), 64B (remainder), 32B.
@@ -399,7 +437,8 @@ rocprofiler-sdk:
 
     # --- HBM/VRAM write bandwidth ---
     # Total bytes written to HBM / kernel active time.
-    # gfx1201 uses the qualified 256B aggregate-request estimate below.
+    # gfx1201 reconstructs write traffic from validated 64B/128B/256B buckets (ROCm #18351)
+    # with residual requests attributed to 32B.
     # Older RDNA definitions reconstruct traffic from 64B and residual 32B requests.
 
     - name: memory.hbm_write_bandwidth
@@ -416,16 +455,20 @@ rocprofiler-sdk:
             / (GRBM_GUI_ACTIVE / (BASE_CLOCK_MHZ * 1e6))
           architectures: [gfx90a]
         - expression: >-
-            GL2C_EA_WRREQ_sum * 256
+            (GL2C_EA_WRREQ_256B_sum * 256
+            + GL2C_EA_WRREQ_128B_sum * 128
+            + GL2C_EA_WRREQ_64B_sum * 64
+            + max(GL2C_EA_WRREQ_sum - GL2C_EA_WRREQ_256B_sum
+            - GL2C_EA_WRREQ_128B_sum - GL2C_EA_WRREQ_64B_sum, 0) * 32)
             * GRBM_COUNT / GRBM_GUI_ACTIVE / DURATION_US / 1e3
             if (DURATION_US > 0 and GRBM_GUI_ACTIVE > 0) else 0.0
           architectures: [gfx1201]
           aggregation: correlated
           description: >-
-            An empirical 256-byte-per-request estimate based on the aggregate
-            L2-to-memory write-request count for large cached, coalesced streaming
-            stores; compression, atomics, mixed request sizes, and cache residency
-            can make it differ from logical or off-chip memory bytes.
+            Write traffic at the L2-to-memory request interface, reconstructed from
+            validated 64-, 128-, and 256-byte write-request buckets with residual
+            requests attributed to 32-byte writes; compression, atomics, and cache
+            residency can make it differ from logical or off-chip memory bytes.
         # gfx1030/gfx1150/gfx1151 only expose the 64B write bucket;
         # residual writes attributed to 32B.
         - expression: >-
@@ -470,7 +513,11 @@ rocprofiler-sdk:
             + GL2C_EA_RDREQ_64B_sum * 64
             + GL2C_EA_RDREQ_128B_sum * 128
             + GL2C_EA_RDREQ_256B_sum * 256
-            + GL2C_EA_WRREQ_sum * 256)
+            + GL2C_EA_WRREQ_256B_sum * 256
+            + GL2C_EA_WRREQ_128B_sum * 128
+            + GL2C_EA_WRREQ_64B_sum * 64
+            + max(GL2C_EA_WRREQ_sum - GL2C_EA_WRREQ_256B_sum
+            - GL2C_EA_WRREQ_128B_sum - GL2C_EA_WRREQ_64B_sum, 0) * 32)
             * GRBM_COUNT / GRBM_GUI_ACTIVE / DURATION_US / 1e3
             / HBM_BANDWIDTH_GBS * 100)
             if (DURATION_US > 0 and GRBM_GUI_ACTIVE > 0) else 0.0
@@ -478,11 +525,11 @@ rocprofiler-sdk:
           aggregation: correlated
           description: >-
             Bandwidth utilization accounts for 32-, 64-, 128-, and 256-byte reads
-            at their respective sizes and uses the empirical 256-byte streaming-write
-            estimate. Read and write counters are collected across hardware-compatible
-            passes, requiring a repeatable workload with matching dispatches. It
-            represents L2-to-memory request traffic rather than exact off-chip memory
-            transfers.
+            and writes at their respective sizes, with residual writes attributed
+            to 32 bytes. Read and write counters are collected across
+            hardware-compatible passes, requiring a repeatable workload with
+            matching dispatches. It represents L2-to-memory request traffic rather
+            than exact off-chip memory transfers.
         - expression: >-
             ((GL2C_EA_RDREQ_32B_sum * 32
             + GL2C_EA_RDREQ_64B_sum * 64
@@ -531,15 +578,19 @@ rocprofiler-sdk:
             + GL2C_EA_RDREQ_64B_sum * 64
             + GL2C_EA_RDREQ_128B_sum * 128
             + GL2C_EA_RDREQ_256B_sum * 256
-            + GL2C_EA_WRREQ_sum * 256
+            + GL2C_EA_WRREQ_256B_sum * 256
+            + GL2C_EA_WRREQ_128B_sum * 128
+            + GL2C_EA_WRREQ_64B_sum * 64
+            + max(GL2C_EA_WRREQ_sum - GL2C_EA_WRREQ_256B_sum
+            - GL2C_EA_WRREQ_128B_sum - GL2C_EA_WRREQ_64B_sum, 0) * 32
           architectures: [gfx1201]
           aggregation: correlated
           description: >-
             Total bytes at the L2-to-memory request interface account for 32-, 64-,
-            128-, and 256-byte reads at their respective sizes and use the empirical
-            256-byte streaming-write estimate. Read and write counters are collected
-            across hardware-compatible passes, requiring a repeatable workload with
-            matching dispatches. Compression, atomics, mixed write sizes, and cache
+            128-, and 256-byte reads and writes at their respective sizes, with
+            residual writes attributed to 32 bytes. Read and write counters are
+            collected across hardware-compatible passes, requiring a repeatable
+            workload with matching dispatches. Compression, atomics, and cache
             residency can change off-chip memory traffic.
         - expression: >-
             GL2C_EA_RDREQ_32B_sum * 32

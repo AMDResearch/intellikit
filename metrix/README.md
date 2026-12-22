@@ -16,7 +16,7 @@ Existing GPU profilers have challenges:
 - **Clean Python API** with modern design
 - **Human-readable metrics** instead of raw counters
 - **Unit tested** and reliable
-- **20 metrics** across memory, cache, compute, and GPU utilization (availability varies by GPU architecture)
+- **23 metrics** across memory, cache, compute, and GPU utilization (availability varies by GPU architecture)
 - **Multi-Run Profiling**: Automatic aggregation with min/max/avg statistics
 - **Kernel Filtering**: Efficient regex filtering at rocprofv3 level
 - **Multiple Output Formats**: Text, JSON, CSV
@@ -63,7 +63,7 @@ for kernel in results.kernels:
 
 `profile(profile=...)` collects the preset's metrics that the detected GPU
 supports and warns about the rest. It raises `ValueError` if the preset names
-no metric available on that architecture — `compute` on any RDNA part, for
+no metric available on that architecture — `compute` on RDNA2 or RDNA3, for
 instance.
 
 On gfx1103 (Phoenix / Radeon 780M) *no* counter-based metric is available:
@@ -81,6 +81,8 @@ they ask for can be collected.
 - `compute.hbm_arithmetic_intensity` - Ratio of FLOPs to HBM bytes (FLOPs/Byte)
 - `compute.l2_arithmetic_intensity` - Ratio of FLOPs to L2 bytes (FLOPs/Byte)
 - `compute.l1_arithmetic_intensity` - Ratio of FLOPs to L1 bytes (FLOPs/Byte)
+- `compute.wmma_utilization` - Matrix (WMMA) pipeline utilization (%). *gfx1201 only; requires ROCm/rocm-systems#18351 counters.*
+- `compute.wmma_insts` - Total wave32 WMMA instructions issued. *gfx1201 only; requires ROCm/rocm-systems#18351 counters.*
 
 ### Memory Bandwidth
 - `memory.hbm_read_bandwidth` - HBM read bandwidth (GB/s)
@@ -90,15 +92,14 @@ they ask for can be collected.
 - `memory.bytes_transferred_l2` - Total bytes through L2 cache
 - `memory.bytes_transferred_l1` - Total bytes through L1 cache
 
-> **gfx1201 qualification:** reads include the locally advertised and hardware-validated
-> 256-byte request bucket at the L2-to-memory interface. Read bandwidth, combined
-> utilization, and total-byte metrics count 32-, 64-, 128-, and 256-byte reads at their
-> respective sizes. Combined metrics require five L2 counters, collected in two passes
-> within the four-counter hardware limit. The target must repeat the same workload;
-> mismatched dispatch populations are rejected before combining passes.
-> Writes use an empirical 256-byte/request estimate for large cached, coalesced stores;
-> cache effects, compression, atomics, mixed-size requests, and cache-resident traffic can
-> differ from logical or physical bytes.
+> **gfx1201 qualification:** reads and writes use hardware-validated 32-, 64-, 128-,
+> and 256-byte request buckets at the L2-to-memory interface (write-size buckets added
+> in ROCm/rocm-systems#18351; residual writes are attributed to 32 bytes). Combined
+> utilization and total-byte metrics require eight L2 counters, collected in two passes
+> within the four-counter hardware limit (with all four write counters co-located in
+> one pass). The target must repeat the same workload; mismatched dispatch populations
+> are rejected before combining passes. Cache effects, compression, atomics, and
+> cache-resident traffic can still make L2-to-memory bytes differ from off-chip traffic.
 
 ### Cache Performance
 - `memory.l1_hit_rate` - L1 cache hit rate (%)
@@ -113,6 +114,7 @@ they ask for can be collected.
 ### Local Data Share
 - `memory.lds_bank_conflicts` - LDS bank conflicts per access
 - `memory.lds_bank_conflict_percent` - Active shared-memory access cycles with bank conflicts (%). *gfx1100 and gfx1201 only.*
+- `memory.lds_bandwidth` - Achieved shared-memory (LDS) bandwidth (GB/s). *gfx1201 only; requires ROCm/rocm-systems#18351 counters.*
 
 The percentage uses the number of cycles with active shared-memory accesses as its
 denominator. Samples with no active shared-memory access cycles are omitted.

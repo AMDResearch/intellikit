@@ -867,3 +867,44 @@ def test_profile_records_the_population_of_matching_batches():
     backend.profile("./app", list(metrics), num_replays=1)
 
     assert backend._population_signature == backend._dispatch_population([_dispatch(1, 1000, {})])
+
+
+# --------------------------------------------------------------------------
+# GFX1201 counter-block mapping, hardware slot caps, and exclusive pairs
+# --------------------------------------------------------------------------
+
+
+def test_gfx1201_counter_block_mapping_unifies_sq_and_gcea_se():
+    """SQ_* and SQC_* share block SQ; GC_EA_SE_* maps to GCEA_SE."""
+    _mod, backend = _make_backend("gfx1201", "GFX1201Backend")
+    assert backend._get_counter_block("SQ_INST_CYCLES_VALU_WMMA_sum") == "SQ"
+    assert backend._get_counter_block("SQC_LDS_LOAD_DWORDS_sum") == "SQ"
+    assert backend._get_counter_block("GC_EA_SE_SARB_DRAM_WR_SIZE_REQ_sum") == "GCEA_SE"
+    assert backend._get_counter_block("GL2C_EA_WRREQ_256B_sum") == "GL2C"
+
+
+def test_gfx1201_respects_combined_sq_gcea_se_and_exclusive_stall_limits():
+    """Keep combined SQ+SQC <= 8, GCEA_SE <= 2, and GL2C/122 aliases separated."""
+    _mod, backend = _make_backend("gfx1201", "GFX1201Backend")
+    counters = [
+        "SQ_INSTS_ALL_sum",
+        "SQ_INSTS_VALU_sum",
+        "SQ_INSTS_SALU_sum",
+        "SQ_INSTS_LDS_sum",
+        "SQC_LDS_LOAD_DWORDS_sum",
+        "SQC_LDS_STORE_DWORDS_sum",
+        "SQC_LDS_ATOMIC_DWORDS_sum",
+        "SQC_LDS_BANK_CONFLICT_sum",
+        "SQC_LDS_IDX_ACTIVE_sum",
+        "GC_EA_SE_CMD_POP_sum",
+        "GC_EA_SE_DRAM_RD_CMD_POP_sum",
+        "GC_EA_SE_DRAM_WR_CMD_POP_sum",
+        "GL2C_EA_WRREQ_STALL",
+        "GL2C_MC_WRREQ_STALL",
+    ]
+    passes = backend._get_counter_groups(counters)
+    assert sorted(sum(passes, [])) == sorted(counters)
+    for group in passes:
+        assert sum(c.startswith(("SQ_", "SQC_")) for c in group) <= 8
+        assert sum(c.startswith("GC_EA_SE_") for c in group) <= 2
+        assert not ({"GL2C_EA_WRREQ_STALL", "GL2C_MC_WRREQ_STALL"} <= set(group))

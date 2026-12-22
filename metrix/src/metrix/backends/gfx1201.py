@@ -8,9 +8,10 @@ Counter grouping and the rocprofv3 invocation are shared with the other RDNA
 backends through RDNABackend.
 """
 
+from typing import Dict, List
+
 from .device_info import query_device_specs
 from .rdna_common import RDNABackend
-from typing import Dict
 
 
 class GFX1201Backend(RDNABackend):
@@ -18,6 +19,25 @@ class GFX1201Backend(RDNABackend):
 
     def _get_device_specs(self):
         return query_device_specs("gfx1201")
+
+    def _get_counter_block(self, counter_name: str) -> str:
+        """Map gfx1201 counter names to their physical hardware perf-counter block.
+
+        In rocprofiler-sdk config.yaml (including ROCm/rocm-systems#18351):
+          - Both ``SQ_*`` and ``SQC_*`` counters belong to ``block: SQ``.
+          - ``GC_EA_SE_*`` counters belong to ``block: GCEA_SE``.
+        """
+        if counter_name.startswith("GC_EA_SE_"):
+            return "GCEA_SE"
+        if counter_name.startswith(("SQ_", "SQC_")):
+            return "SQ"
+        return super()._get_counter_block(counter_name)
+
+    def _get_mutually_exclusive_counters(self) -> List[tuple[str, ...]]:
+        """Return counter pairs sharing a raw selector that abort if co-collected."""
+        # Both counters bind raw GL2C event 122 in rocprofiler-sdk config.yaml;
+        # requesting both in one pass aborts rocprofv3 with std::runtime_error.
+        return [("GL2C_EA_WRREQ_STALL", "GL2C_MC_WRREQ_STALL")]
 
     def _get_counter_block_limits(self) -> Dict[str, int]:
         """
@@ -27,16 +47,18 @@ class GFX1201Backend(RDNABackend):
         collected from each hardware block in a single profiling pass.
 
         Source: ROCm/rocm-systems aqlprofile gfxip/gfx12/gfx12_block_info.h
-                (NumCounters constants, derived from AMD internal chip_offset_byte.h)
-                https://github.com/ROCm/rocm-systems/blob/121fafc82c961b9a9f32eda63d2422bf7a0be817/projects/aqlprofile/gfxip/gfx12/gfx12_block_info.h
+        and Radeon AI PRO R9700 (gfx1201) silicon slot validation (SQ+SQC <= 8,
+        GCEA_SE <= 2).
         """
         return {
+            "SQ": 8,  # Shared SQ block for SQ_* and SQC_* counters (9 aborts with hwip=37)
             "SQG": 8,  # Shader (Graphics) - instruction counters
-            "SQC": 16,  # Shader (Compute) - instruction counters
+            "SQC": 8,  # Alias kept aligned with physical SQ slot cap
+            "GCEA_SE": 2,  # Global Cache External Arbiter per-SE (3 aborts with error 38)
             "SPI": 6,  # Shader Processor Input
             "TA": 2,  # Texture Addresser
             "TD": 2,  # Texture Data
-            "TCP": 4,  # L1 Cache (Texture Cache per Pipe)
+            "TCP": 4,  # L0 Vector Cache (Texture Cache per Pipe)
             "GL1A": 4,  # Global L1 Arbiter
             "GL1C": 4,  # Global L1 Cache
             "GL2A": 4,  # Global L2 Arbiter

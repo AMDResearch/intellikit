@@ -353,7 +353,7 @@ class CounterBackend(ABC):
                 available = ", ".join(self.get_available_metrics())
                 raise ValueError(f"Unknown metric '{metric}'. Available metrics: {available}")
             counters.update(c for c in self._metrics[metric]["counters"] if c not in skip)
-        return list(counters)
+        return sorted(counters)
 
     def _get_counter_block(self, counter_name: str) -> str:
         """
@@ -386,6 +386,15 @@ class CounterBackend(ABC):
         # Default: no block limits defined. Backends that care about block-aware
         # packing should override this in their gfxXXXX.py implementation.
         return {}
+
+    def _get_mutually_exclusive_counters(self) -> List[tuple[str, ...]]:
+        """
+        Return counter groups that cannot be collected in the same pass.
+
+        Override in architecture backends when rocprofiler-sdk defines multiple
+        raw counter names targeting the same hardware block/event selector.
+        """
+        return []
 
     def _get_counter_groups(self, counters: List[str]) -> List[List[str]]:
         """
