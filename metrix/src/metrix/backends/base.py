@@ -387,6 +387,15 @@ class CounterBackend(ABC):
         # packing should override this in their gfxXXXX.py implementation.
         return {}
 
+    def _get_mutually_exclusive_counters(self) -> List[tuple[str, ...]]:
+        """
+        Return counter groups that cannot be collected in the same pass.
+
+        Override in architecture backends when rocprofiler-sdk defines multiple
+        raw counter names targeting the same hardware block/event selector.
+        """
+        return []
+
     def _get_counter_groups(self, counters: List[str]) -> List[List[str]]:
         """
         Architecture-specific hook to group counters into passes.

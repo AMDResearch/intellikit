@@ -34,6 +34,7 @@ class RDNABackend(CounterBackend):
             counters,
             block_limits=block_limits,
             get_counter_block=self._get_counter_block,
+            mutually_exclusive=self._get_mutually_exclusive_counters(),
             logger=logger,
         )
 
