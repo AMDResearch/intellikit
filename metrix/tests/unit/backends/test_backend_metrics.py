@@ -681,7 +681,7 @@ def rdna_backend():
 
 
 class TestRDNA4MetricDiscovery:
-    """Test gfx1201 discovers VRAM bandwidth metrics from YAML"""
+    """Test gfx1201 discovers VRAM, WMMA, and LDS metrics from YAML"""
 
     def test_discovers_vram_bandwidth_metrics(self, rdna_backend):
         metrics = rdna_backend.get_available_metrics()
@@ -696,6 +696,12 @@ class TestRDNA4MetricDiscovery:
         assert "memory.l2_bandwidth" in metrics
         assert "memory.bytes_transferred_l2" in metrics
 
+    def test_discovers_wmma_and_lds_bandwidth_metrics(self, rdna_backend):
+        metrics = rdna_backend.get_available_metrics()
+        assert "compute.wmma_utilization" in metrics
+        assert "compute.wmma_insts" in metrics
+        assert "memory.lds_bandwidth" in metrics
+
     def test_required_counters_use_gl2c(self, rdna_backend):
         """RDNA4 must request GL2C_EA_* counters, not TCC_EA0_*"""
         counters = rdna_backend.get_required_counters(["memory.hbm_bandwidth_utilization"])
@@ -708,19 +714,28 @@ class TestRDNA4MetricDiscovery:
         "metric", ["memory.hbm_bandwidth_utilization", "memory.bytes_transferred_hbm"]
     )
     def test_combined_vram_traffic_uses_compatible_passes(self, rdna_backend, metric):
-        """All read buckets plus writes are split within the four-counter limit."""
+        """All 4 read buckets and 4 write counters split cleanly into 2 passes (4 GL2C/pass)."""
         counters = rdna_backend.get_required_counters([metric])
+        write_counters = {
+            "GL2C_EA_WRREQ_sum",
+            "GL2C_EA_WRREQ_64B_sum",
+            "GL2C_EA_WRREQ_128B_sum",
+            "GL2C_EA_WRREQ_256B_sum",
+        }
         assert {c for c in counters if c.startswith("GL2C_")} == {
             "GL2C_EA_RDREQ_32B_sum",
             "GL2C_EA_RDREQ_64B_sum",
             "GL2C_EA_RDREQ_128B_sum",
             "GL2C_EA_RDREQ_256B_sum",
-            "GL2C_EA_WRREQ_sum",
+            *write_counters,
         }
         passes = rdna_backend._split_counters_into_passes(counters)
         assert len(passes) == 2
         assert sorted(c for group in passes for c in group) == sorted(counters)
         assert all(sum(c.startswith("GL2C_") for c in group) <= 4 for group in passes)
+        # All 4 write counters must stay co-located in one pass so residual 32B subtraction
+        # compares counters from the same replay.
+        assert any(write_counters <= set(group) for group in passes)
 
     def test_yaml_units_loaded(self, rdna_backend):
         expected_units = {
@@ -729,6 +744,9 @@ class TestRDNA4MetricDiscovery:
             "memory.hbm_bandwidth_utilization": "Percent",
             "memory.bytes_transferred_hbm": "Bytes",
             "memory.l2_hit_rate": "Percent",
+            "memory.lds_bandwidth": "GB/s",
+            "compute.wmma_utilization": "Percent",
+            "compute.wmma_insts": "Count",
         }
         for metric_name, expected_unit in expected_units.items():
             actual_unit = rdna_backend._metrics[metric_name].get("unit", "")
@@ -792,6 +810,89 @@ class TestRDNA4LDSBankConflictPercent:
         assert stats.avg == 40
 
 
+class TestRDNA4WMMAMetrics:
+    """Test RDNA4 WMMA utilization and instruction count metrics (ROCm #18351)."""
+
+    def test_required_counters(self, rdna_backend):
+        assert set(rdna_backend.get_required_counters(["compute.wmma_utilization"])) == {
+            "SQ_INST_CYCLES_VALU_WMMA_sum",
+            "GRBM_GUI_ACTIVE",
+        }
+        assert set(rdna_backend.get_required_counters(["compute.wmma_insts"])) == {
+            "SQ_INSTS_VEC32_VALU_WMMA_sum",
+        }
+
+    def test_wmma_utilization_normalizes_by_four_simds_per_wgp(self, rdna_backend):
+        """DeviceSpecs.num_cu is WGP count (32 on R9700/RX 9070 XT) -> 128 total SIMDs."""
+        # Silicon capture from R9700 wmma_probe<512>: 67,108,864 cycles / 128 SIMDs / 620,162
+        rdna_backend._raw_data = {
+            "SQ_INST_CYCLES_VALU_WMMA_sum": 67_108_864,
+            "GRBM_GUI_ACTIVE": 620_162,
+        }
+        result = compute(rdna_backend, "compute.wmma_utilization")
+        expected = 100.0 * 67_108_864 / (32 * 4) / 620_162
+        assert result == pytest.approx(expected, rel=1e-6)
+        assert 80.0 < result < 90.0
+
+    def test_wmma_utilization_zero_cycles(self, rdna_backend):
+        rdna_backend._raw_data = {
+            "SQ_INST_CYCLES_VALU_WMMA_sum": 1000,
+            "GRBM_GUI_ACTIVE": 0,
+        }
+        assert compute(rdna_backend, "compute.wmma_utilization") == 0.0
+
+    def test_wmma_insts_matches_bf16_gemm_capture(self, rdna_backend):
+        """4096^3 BF16 GEMM issues 2*4096^3 / 8192 = 16,777,216 wave32 WMMA instructions."""
+        rdna_backend._raw_data = {"SQ_INSTS_VEC32_VALU_WMMA_sum": 16_777_216}
+        assert compute(rdna_backend, "compute.wmma_insts") == 16_777_216
+
+    def test_wmma_utilization_uses_correlated_aggregation(self, rdna_backend):
+        assert rdna_backend._metrics["compute.wmma_utilization"]["aggregation"] == "correlated"
+
+
+class TestRDNA4LDSBandwidth:
+    """Test RDNA4 LDS bandwidth metric from load/store/atomic dword counters (ROCm #18351)."""
+
+    def test_required_counters(self, rdna_backend):
+        assert set(rdna_backend.get_required_counters(["memory.lds_bandwidth"])) == {
+            "SQC_LDS_LOAD_DWORDS_sum",
+            "SQC_LDS_STORE_DWORDS_sum",
+            "SQC_LDS_ATOMIC_DWORDS_sum",
+            "GRBM_COUNT",
+            "GRBM_GUI_ACTIVE",
+        }
+
+    def test_lds_bandwidth_sums_load_store_and_atomic_dwords(self, rdna_backend):
+        active_cycles = int(rdna_backend.device_specs.base_clock_mhz * 1000)
+        rdna_backend._raw_data = {
+            "SQC_LDS_LOAD_DWORDS_sum": 2_097_152,
+            "SQC_LDS_STORE_DWORDS_sum": 1_048_576,
+            "SQC_LDS_ATOMIC_DWORDS_sum": 262_144,
+            "GRBM_COUNT": active_cycles,
+            "GRBM_GUI_ACTIVE": active_cycles,
+        }
+        rdna_backend._current_duration_us = 10.0  # 10 us
+        total_bytes = (2_097_152 + 1_048_576 + 262_144) * 4
+        expected_gbs = (total_bytes / 1e9) / 10e-6
+        assert compute(rdna_backend, "memory.lds_bandwidth") == pytest.approx(
+            expected_gbs, rel=1e-6
+        )
+
+    def test_lds_bandwidth_zero_cycles(self, rdna_backend):
+        rdna_backend._raw_data = {
+            "SQC_LDS_LOAD_DWORDS_sum": 1000,
+            "SQC_LDS_STORE_DWORDS_sum": 1000,
+            "SQC_LDS_ATOMIC_DWORDS_sum": 0,
+            "GRBM_COUNT": 0,
+            "GRBM_GUI_ACTIVE": 0,
+        }
+        rdna_backend._current_duration_us = 10.0
+        assert compute(rdna_backend, "memory.lds_bandwidth") == 0.0
+
+    def test_lds_bandwidth_uses_correlated_aggregation(self, rdna_backend):
+        assert rdna_backend._metrics["memory.lds_bandwidth"]["aggregation"] == "correlated"
+
+
 class TestRDNA4VRAMReadBandwidth:
     """Test VRAM read bandwidth on gfx1201 using explicit request-size buckets."""
 
@@ -844,6 +945,9 @@ class TestRDNA4VRAMReadBandwidth:
             "GL2C_EA_RDREQ_128B_sum": 0,
             "GL2C_EA_RDREQ_256B_sum": 2_097_154,
             "GL2C_EA_WRREQ_sum": 0,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 0,
         }
 
         result = compute(rdna_backend, "memory.bytes_transferred_hbm")
@@ -857,6 +961,9 @@ class TestRDNA4VRAMReadBandwidth:
             "GL2C_EA_RDREQ_128B_sum": 4_721_720,
             "GL2C_EA_RDREQ_256B_sum": 98,
             "GL2C_EA_WRREQ_sum": 0,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 0,
         }
 
         total_bytes = compute(rdna_backend, "memory.bytes_transferred_hbm")
@@ -866,33 +973,61 @@ class TestRDNA4VRAMReadBandwidth:
 
 
 class TestRDNA4VRAMWriteBandwidth:
-    """Test VRAM write bandwidth on gfx1201 using 256B request units."""
+    """Test VRAM write bandwidth on gfx1201 using 4-bucket write sizes (ROCm #18351)."""
 
-    def test_required_counters_use_aggregate_write_requests(self, rdna_backend):
+    def test_required_counters_include_write_size_buckets(self, rdna_backend):
         counters = set(rdna_backend.get_required_counters(["memory.hbm_write_bandwidth"]))
         assert counters == {
             "GL2C_EA_WRREQ_sum",
+            "GL2C_EA_WRREQ_64B_sum",
+            "GL2C_EA_WRREQ_128B_sum",
+            "GL2C_EA_WRREQ_256B_sum",
             "GRBM_COUNT",
             "GRBM_GUI_ACTIVE",
         }
+        # All 4 GL2C write counters fit in a single profiling pass.
+        passes = rdna_backend._split_counters_into_passes(sorted(counters))
+        assert len(passes) == 1
 
-    def test_write_bandwidth(self, rdna_backend):
+    def test_write_bandwidth_mixed_buckets_and_residual_32b(self, rdna_backend):
         active_cycles = int(rdna_backend.device_specs.base_clock_mhz * 1000)
         rdna_backend._raw_data = {
             "GL2C_EA_WRREQ_sum": 1000,
+            "GL2C_EA_WRREQ_64B_sum": 200,
+            "GL2C_EA_WRREQ_128B_sum": 300,
+            "GL2C_EA_WRREQ_256B_sum": 400,
+            # residual 32B = 1000 - 200 - 300 - 400 = 100
             "GRBM_GUI_ACTIVE": active_cycles,
             "GRBM_COUNT": active_cycles,
         }
         rdna_backend._current_duration_us = 1000.0
 
         result = compute(rdna_backend, "memory.hbm_write_bandwidth")
-        write_bytes = 1000 * 256
+        write_bytes = 100 * 32 + 200 * 64 + 300 * 128 + 400 * 256
         expected = (write_bytes / 1e9) / 0.001
         assert abs(result - expected) < 0.001
+
+    def test_write_bandwidth_clamps_negative_residual_to_zero(self, rdna_backend):
+        """Guard against minor counter skew where bucket sum slightly exceeds aggregate."""
+        active_cycles = int(rdna_backend.device_specs.base_clock_mhz * 1000)
+        rdna_backend._raw_data = {
+            "GL2C_EA_WRREQ_sum": 99,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 100,
+            "GRBM_GUI_ACTIVE": active_cycles,
+            "GRBM_COUNT": active_cycles,
+        }
+        rdna_backend._current_duration_us = 1000.0
+        expected = (100 * 256 / 1e9) / 0.001
+        assert compute(rdna_backend, "memory.hbm_write_bandwidth") == pytest.approx(expected)
 
     def test_write_bandwidth_zero_cycles(self, rdna_backend):
         rdna_backend._raw_data = {
             "GL2C_EA_WRREQ_sum": 1000,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 1000,
             "GRBM_GUI_ACTIVE": 0,
             "GRBM_COUNT": 0,
         }
@@ -901,24 +1036,44 @@ class TestRDNA4VRAMWriteBandwidth:
         assert result == 0.0
 
     def test_streaming_write_capture_matches_output_size(self, rdna_backend):
-        """A 256 MiB streaming add emitted about 1.04M write-request units."""
+        """A 256 MiB contiguous store populates the 256B write bucket."""
         rdna_backend._raw_data = {
             "GL2C_EA_RDREQ_32B_sum": 0,
             "GL2C_EA_RDREQ_64B_sum": 0,
             "GL2C_EA_RDREQ_128B_sum": 0,
             "GL2C_EA_RDREQ_256B_sum": 0,
-            "GL2C_EA_WRREQ_sum": (1_039_972 + 1_039_958) / 2,
+            "GL2C_EA_WRREQ_sum": 1_039_965,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 1_039_965,
         }
 
         result = compute(rdna_backend, "memory.bytes_transferred_hbm")
         assert result == pytest.approx(256 * 1024**2, rel=0.02)
+
+    def test_strided_64b_write_capture_eliminates_4x_overcount(self, rdna_backend):
+        """Silicon R9700 64B-strided write capture (~62.5 MiB) no longer overcounts 4x."""
+        rdna_backend._raw_data = {
+            "GL2C_EA_RDREQ_32B_sum": 0,
+            "GL2C_EA_RDREQ_64B_sum": 0,
+            "GL2C_EA_RDREQ_128B_sum": 0,
+            "GL2C_EA_RDREQ_256B_sum": 0,
+            "GL2C_EA_WRREQ_sum": 1_024_000,
+            "GL2C_EA_WRREQ_64B_sum": 1_024_000,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 0,
+        }
+        total_bytes = compute(rdna_backend, "memory.bytes_transferred_hbm")
+        old_uniform_256b_bytes = 1_024_000 * 256
+        assert total_bytes == 1_024_000 * 64
+        assert old_uniform_256b_bytes / total_bytes == pytest.approx(4.0)
 
 
 class TestRDNA4BandwidthUtilization:
     """Test VRAM bandwidth utilization % on gfx1201"""
 
     def test_utilization_percentage(self, rdna_backend):
-        """Known traffic / known peak → predictable %"""
+        """Known traffic / known peak -> predictable %"""
         active_cycles = int(rdna_backend.device_specs.base_clock_mhz * 1000)
         peak_bw = rdna_backend.device_specs.hbm_bandwidth_gbs
 
@@ -928,6 +1083,10 @@ class TestRDNA4BandwidthUtilization:
             "GL2C_EA_RDREQ_128B_sum": 300,
             "GL2C_EA_RDREQ_256B_sum": 700,
             "GL2C_EA_WRREQ_sum": 500,
+            "GL2C_EA_WRREQ_64B_sum": 100,
+            "GL2C_EA_WRREQ_128B_sum": 150,
+            "GL2C_EA_WRREQ_256B_sum": 200,
+            # residual 32B writes = 50
             "GRBM_GUI_ACTIVE": active_cycles,
             "GRBM_COUNT": active_cycles,
         }
@@ -935,7 +1094,7 @@ class TestRDNA4BandwidthUtilization:
 
         result = compute(rdna_backend, "memory.hbm_bandwidth_utilization")
         read_bytes = 300 * 128 + 700 * 256
-        write_bytes = 500 * 256
+        write_bytes = 50 * 32 + 100 * 64 + 150 * 128 + 200 * 256
         expected_bw = ((read_bytes + write_bytes) / 1e9) / 0.001
         expected_pct = expected_bw / peak_bw * 100
         assert abs(result - expected_pct) < 0.01
@@ -948,6 +1107,9 @@ class TestRDNA4BandwidthUtilization:
             "GL2C_EA_RDREQ_128B_sum": 0,
             "GL2C_EA_RDREQ_256B_sum": 0,
             "GL2C_EA_WRREQ_sum": 0,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 0,
             "GRBM_GUI_ACTIVE": active_cycles,
             "GRBM_COUNT": active_cycles,
         }
@@ -963,6 +1125,9 @@ class TestRDNA4BandwidthUtilization:
             "GL2C_EA_RDREQ_128B_sum": 30,
             "GL2C_EA_RDREQ_256B_sum": 70,
             "GL2C_EA_WRREQ_sum": 100,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 100,
             "GRBM_GUI_ACTIVE": 0,
         }
 
@@ -974,17 +1139,26 @@ class TestRDNA4BytesTransferred:
     """Test total VRAM bytes transferred on gfx1201"""
 
     @pytest.mark.parametrize("read_size", [32, 64, 128, 256])
-    @pytest.mark.parametrize("write_requests", [0, 7])
-    def test_each_read_size_in_combined_metrics(self, rdna_backend, read_size, write_requests):
+    @pytest.mark.parametrize("write_size", [32, 64, 128, 256])
+    def test_each_read_and_write_size_in_combined_metrics(
+        self, rdna_backend, read_size, write_size
+    ):
         rdna_backend._raw_data = {
             f"GL2C_EA_RDREQ_{size}B_sum": 100 if size == read_size else 0
             for size in [32, 64, 128, 256]
         }
         rdna_backend._raw_data.update(
-            GL2C_EA_WRREQ_sum=write_requests, GRBM_COUNT=2000, GRBM_GUI_ACTIVE=1000
+            {
+                "GL2C_EA_WRREQ_sum": 7,
+                "GL2C_EA_WRREQ_64B_sum": 7 if write_size == 64 else 0,
+                "GL2C_EA_WRREQ_128B_sum": 7 if write_size == 128 else 0,
+                "GL2C_EA_WRREQ_256B_sum": 7 if write_size == 256 else 0,
+                "GRBM_COUNT": 2000,
+                "GRBM_GUI_ACTIVE": 1000,
+            }
         )
         rdna_backend._current_duration_us = 10.0
-        expected_bytes = 100 * read_size + write_requests * 256
+        expected_bytes = 100 * read_size + 7 * write_size
         assert compute(rdna_backend, "memory.bytes_transferred_hbm") == expected_bytes
         expected_utilization = (
             expected_bytes * 2 / 10.0 / 1e3 / rdna_backend.device_specs.hbm_bandwidth_gbs * 100
@@ -1006,6 +1180,9 @@ class TestRDNA4BytesTransferred:
             "GL2C_EA_RDREQ_128B_sum": 300,
             "GL2C_EA_RDREQ_256B_sum": 400,
             "GL2C_EA_WRREQ_sum": 500,
+            "GL2C_EA_WRREQ_64B_sum": 100,
+            "GL2C_EA_WRREQ_128B_sum": 150,
+            "GL2C_EA_WRREQ_256B_sum": 200,
             "GRBM_COUNT": 2000,
             "GRBM_GUI_ACTIVE": 1000,
         }
@@ -1040,25 +1217,30 @@ class TestRDNA4BytesTransferred:
         assert len(calls) == 2
         key = "mixed_traffic" if aggregate_by_kernel else "dispatch_0:mixed_traffic"
         stats = rdna_backend._metric_aggregated[key]
-        expected_bytes = 100 * 32 + 200 * 64 + 300 * 128 + 400 * 256 + 500 * 256
+        read_bytes = 100 * 32 + 200 * 64 + 300 * 128 + 400 * 256
+        write_bytes = 50 * 32 + 100 * 64 + 150 * 128 + 200 * 256
+        expected_bytes = read_bytes + write_bytes
         assert stats[metrics[0]].avg == expected_bytes
         assert stats[metrics[1]].avg == pytest.approx(
             expected_bytes * 2 / 10.0 / 1e3 / rdna_backend.device_specs.hbm_bandwidth_gbs * 100
         )
 
     def test_bytes_read_and_write(self, rdna_backend):
-        """Count read buckets while retaining the 256B write estimate."""
+        """Count explicit read and write buckets with residual 32B writes."""
         rdna_backend._raw_data = {
             "GL2C_EA_RDREQ_32B_sum": 100,
             "GL2C_EA_RDREQ_64B_sum": 200,
             "GL2C_EA_RDREQ_128B_sum": 300,
             "GL2C_EA_RDREQ_256B_sum": 700,
             "GL2C_EA_WRREQ_sum": 500,
+            "GL2C_EA_WRREQ_64B_sum": 100,
+            "GL2C_EA_WRREQ_128B_sum": 150,
+            "GL2C_EA_WRREQ_256B_sum": 200,
         }
 
         result = compute(rdna_backend, "memory.bytes_transferred_hbm")
         read_bytes = 100 * 32 + 200 * 64 + 300 * 128 + 700 * 256
-        write_bytes = 500 * 256
+        write_bytes = 50 * 32 + 100 * 64 + 150 * 128 + 200 * 256
         assert result == read_bytes + write_bytes
 
     def test_bytes_zero_traffic(self, rdna_backend):
@@ -1068,6 +1250,9 @@ class TestRDNA4BytesTransferred:
             "GL2C_EA_RDREQ_128B_sum": 0,
             "GL2C_EA_RDREQ_256B_sum": 0,
             "GL2C_EA_WRREQ_sum": 0,
+            "GL2C_EA_WRREQ_64B_sum": 0,
+            "GL2C_EA_WRREQ_128B_sum": 0,
+            "GL2C_EA_WRREQ_256B_sum": 0,
         }
 
         result = compute(rdna_backend, "memory.bytes_transferred_hbm")

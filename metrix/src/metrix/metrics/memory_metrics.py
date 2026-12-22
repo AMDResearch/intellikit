@@ -127,6 +127,12 @@ LDS_METRICS = {
         "unit": "Percent",
         "category": MetricCategory.MEMORY_LDS,
     },
+    "memory.lds_bandwidth": {
+        "name": "LDS Bandwidth",
+        "description": "Achieved shared-memory (LDS) bandwidth in GB/s",
+        "unit": "GB/s",
+        "category": MetricCategory.MEMORY_LDS,
+    },
 }
 
 # ═══════════════════════════════════════════════════════════════════

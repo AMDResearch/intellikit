@@ -353,7 +353,7 @@ class CounterBackend(ABC):
                 available = ", ".join(self.get_available_metrics())
                 raise ValueError(f"Unknown metric '{metric}'. Available metrics: {available}")
             counters.update(c for c in self._metrics[metric]["counters"] if c not in skip)
-        return list(counters)
+        return sorted(counters)
 
     def _get_counter_block(self, counter_name: str) -> str:
         """
