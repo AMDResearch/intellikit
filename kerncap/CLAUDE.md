@@ -77,7 +77,7 @@ kerncap validate ./isolated/mul_mat_q
 # Validate: correctness check — compare variant HSACO against captured baseline
 kerncap validate ./isolated/mul_mat_q --hsaco optimized.hsaco
 
-# Validate: Triton reproducers (compares outputs with tolerance)
+# Validate: legacy captures from --triton-backend python (compares outputs with tolerance)
 kerncap validate ./isolated/flash_attn_fwd --tolerance 1e-4 --rtol 1e-3
 
 # Edit loops auto-detect candidate.hsaco / optimized.hsaco
@@ -142,7 +142,7 @@ The integration tests verify kerncap against:
 
 ## Common Issues
 
-**Validation failures with tight tolerances**: Almost always due to Triton autotuner config differences. Use `--tolerance` to relax `atol` when comparing across different configs or hardware.
+**Validation failures with tight tolerances**: Only legacy captures without `capture/dispatch.json` (such as `--triton-backend python`) use `--tolerance`/`--rtol`. Failures there are almost always due to Triton autotuner config differences; use `--tolerance` to relax `atol` when comparing across different configs or hardware. Default captures are compared byte for byte and ignore both options.
 
 **NaN values in validation output**: The validator detects NaN elements and reports them explicitly. Common causes: uninitialized device memory, half-precision overflow, or buffer size misinterpretation (wrong dtype). When NaNs are present, the validator reports the count and sets `max_error` to `nan`.
 

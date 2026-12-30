@@ -22,7 +22,8 @@ Kerncap operates in five stages to produce a standalone kernel reproducer.
 3. Find source   HIP: __global__ grep + #include tracing
                  Triton: @triton.jit AST match + import tracing (incl. relative imports)
 4. Generate      Jinja2 templates → standalone .hip+Makefile or .py reproducer
-5. Validate      Build, run reproducer, np.allclose against captured reference
+5. Validate      Replay the capture; with a rebuilt HSACO, compare the resulting
+                 memory regions byte for byte
 ```
 
 ## Installation
@@ -172,7 +173,7 @@ print("Passed:", result.passed)
 result = kc.validate("./isolated/mul_mat_q", hsaco="./isolated/mul_mat_q/optimized.hsaco")
 print("Passed:", result.passed)
 
-# Triton — compare against captured reference with tolerance
+# Legacy capture (--triton-backend python) — compare with tolerance
 result = kc.validate("./isolated/flash_attn_fwd", tolerance=1e-3, rtol=1e-2)
 print("Passed:", result.passed)
 
@@ -190,7 +191,7 @@ kerncap validate ./isolated/mul_mat_q
 # Correctness check — compare variant against captured baseline
 kerncap validate ./isolated/mul_mat_q --hsaco optimized.hsaco
 
-# Triton — compare with relaxed tolerance
+# Legacy capture (--triton-backend python) — compare with tolerance
 kerncap validate ./isolated/flash_attn_fwd --tolerance 1e-3 --rtol 1e-2
 
 # Edit loops auto-detect candidate.hsaco / optimized.hsaco
@@ -223,7 +224,7 @@ HIP searches the source tree for `__global__` declarations matching the demangle
 
 `compile_commands.json` is optional. It is required by the `make recompile` target (for editing and rebuilding kernels), but not by the capture, replay, and validate workflows. You can generate `compile_commands.json` by adding `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` when configuring your CMake project. If missing, Kerncap displays: `"No compile command found (compile_commands.json missing or has no entry for this file). The 'make recompile' target will not be available."` In this case, basic validation of the reproducer will still work, but kernel edits cannot be tested.
 
-Triton parses Python files under `--source-dir` with the `ast` module by matching `@triton.jit` or `@triton.autotune` decorators. `ImportFrom` nodes (including relative imports) are traced to resolve the full dependency set. Kerncap can also fall back to the source snapshots written by the compile shim if `--source-dir` is omitted or the original file comes from a temporary `torch.compile`or Inductor path.
+Triton parses Python files under `--source-dir` with the `ast` module by matching `@triton.jit` or `@triton.autotune` decorators. `ImportFrom` nodes (including relative imports) are traced to resolve the full dependency set. Kerncap can also fall back to the source snapshots written by the compile shim if `--source-dir` is omitted (pass `--language triton` in that case, because the language is only auto-detected from `--source-dir`) or the original file comes from a temporary `torch.compile`or Inductor path.
 
 If source lookup fails, Kerncap classifies the failure instead of emitting a generic warning. It distinguishes cases where DWARF source paths exist but `--source-dir` is wrong, scenarios where Triton kernels were routed as HIP, or cases where the captured code object has no source trail at all, such as Tensile, hand-written assembly, JIT-generated binaries, or third-party HSACO blobs.
 
@@ -324,7 +325,7 @@ The Python API is designed for LLM-driven workflows. A Cursor agent (or any LLM 
 - The source directory (`source_dir`) and any preprocessor defines (`defines`)
 - The reproducer directory for the edit-recompile-validate loop
 
-`capture/dispatch.json` provides useful context for an LLM. It contains the kernel's launch configuration (grid/block dims, kernarg layout, and GPU architecture) with the captured HSACO, giving a complete picture of what the kernel does and how it is launched before any source is read.
+`capture/dispatch.json` provides useful context for an LLM. It contains the kernel's launch configuration (grid/block dims, total kernarg size, and GPU architecture) with the captured HSACO, giving a complete picture of what the kernel does and how it is launched before any source is read. When the code object has argument metadata, the per-argument layout is in `capture/metadata.json` under `kernarg_slots`.
 
 ## Technical details
 
@@ -346,7 +347,7 @@ Device-memory snapshots are streamed through a bounded staging buffer instead of
 
 Triton's `@triton.autotune` selects a configuration by benchmarking (for example, `BLOCK_M=128, num_warps=4`). Different configurations change FP accumulation order, which can cause large numerical differences in FP16. Kerncap captures the winning configuration and pins it in the reproducer, bypassing the re-tuning process.
 
-If validation fails with tight tolerances, use `kerncap validate --tolerance <atol>` to relax the threshold.
+Validation of default captures is byte-exact, so a rebuilt kernel that changes the FP accumulation order fails even if its results are numerically close. `--tolerance` and `--rtol` have no effect there. They apply only to legacy captures without `capture/dispatch.json`, such as those made with `--triton-backend python`.
 
 Common causes of NaN in validation output include uninitialized device memory, FP16 overflow, or incorrect data type inference. The validator reports NaN counts per argument and sets `max_error` to `nan`.
 
