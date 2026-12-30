@@ -17,7 +17,8 @@ kerncap profiles a running application, intercepts a target kernel dispatch, cap
 3. Find source      HIP: __global__ grep + #include tracing
                     Triton: @triton.jit AST match + import tracing (incl. relative imports)
 4. Generate         Jinja2 templates → standalone .hip+Makefile or .py reproducer
-5. Validate         Build, run reproducer, np.allclose against captured reference
+5. Validate         Replay the capture; with a rebuilt HSACO, compare the resulting
+                    memory regions byte for byte
 ```
 
 ## Install
@@ -124,7 +125,7 @@ kerncap validate ./isolated/mul_mat_q
 # Correctness check — compare variant against captured baseline
 kerncap validate ./isolated/mul_mat_q --hsaco optimized.hsaco
 
-# Triton — compare with relaxed tolerance
+# Legacy capture (--triton-backend python) — compare with tolerance
 kerncap validate ./isolated/flash_attn_fwd --tolerance 1e-3 --rtol 1e-2
 ```
 
